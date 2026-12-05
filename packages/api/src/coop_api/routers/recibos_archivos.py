@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse, Response
 
 from coop_api.deps import AuthDep, DbDep
 from coop_api.errors import not_found
+from coop_api.recibos.pdf_converter import PdfConversionError, xlsx_a_pdf
 from coop_api.recibos.repositorio import RecibosArchivosRepository
 
 router = APIRouter(prefix="/recibos", tags=["recibos"])
@@ -30,7 +31,26 @@ def descargar_pdf(recibo_id: int, db: DbDep, _auth: AuthDep) -> Response | JSONR
     repo = RecibosArchivosRepository(db)
     pdf = repo.obtener_pdf(recibo_id)
     if pdf is None:
-        return not_found("RECIBO_NO_ENCONTRADO", f"No hay archivo PDF para el recibo {recibo_id}.")
+        # Los recibos creados desde la app de escritorio guardan solo el Excel:
+        # el PDF se genera la primera vez que alguien lo pide y se guarda.
+        xlsx = repo.obtener_xlsx(recibo_id)
+        if xlsx is None:
+            return not_found("RECIBO_NO_ENCONTRADO", f"No hay archivo PDF para el recibo {recibo_id}.")
+        try:
+            pdf = xlsx_a_pdf(xlsx)
+        except PdfConversionError:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": {
+                        "codigo": "PDF_NO_DISPONIBLE",
+                        "mensaje": f"No se pudo generar el PDF del recibo {recibo_id}.",
+                        "detalle": None,
+                    }
+                },
+            )
+        repo.guardar_pdf(recibo_id, pdf)
+        db.commit()
     return Response(
         content=pdf,
         media_type="application/pdf",

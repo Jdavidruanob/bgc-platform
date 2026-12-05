@@ -48,6 +48,15 @@ class RecibosArchivosRepository:
         row = cursor.fetchone()
         return bytes(row[0]) if row and row[0] is not None else None
 
+    def guardar_pdf(self, recibo_id: int, pdf_bytes: bytes) -> None:
+        """Completa el PDF de un recibo que solo tenía el Excel (los creados
+        desde la app de escritorio). No toca el xlsx."""
+        cursor = self._conn.cursor()
+        cursor.execute(
+            "UPDATE recibos_archivos SET pdf_bytes = %s WHERE recibo_id = %s AND pdf_bytes IS NULL",
+            (pdf_bytes, recibo_id),
+        )
+
     def listar(
         self, desde: str | None = None, hasta: str | None = None, limit: int = 100
     ) -> list[dict[str, object]]:

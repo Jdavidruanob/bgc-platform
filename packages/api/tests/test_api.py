@@ -443,6 +443,54 @@ def test_liquidacion_actual_genera_pdf(client: TestClient, credito_pedro):
     assert r.content[:4] == b"%PDF"
 
 
+def _guardar_recibo_solo_xlsx(db_conn, recibo_id: int, socio_id: int) -> None:
+    cur = db_conn.cursor()
+    cur.execute("INSERT INTO recibos (id, socio_id) VALUES (%s, %s)", (recibo_id, socio_id))
+    cur.execute(
+        "INSERT INTO recibos_archivos (recibo_id, tipo, xlsx_bytes, pdf_bytes) VALUES (%s, %s, %s, NULL)",
+        (recibo_id, "combinado", b"xlsx-de-escritorio"),
+    )
+    db_conn.commit()
+
+
+def test_pdf_de_recibo_sin_pdf_lo_genera_y_lo_guarda(client: TestClient, db_conn, socio_pedro, monkeypatch):
+    llamadas = []
+
+    def _convertir(xlsx: bytes) -> bytes:
+        llamadas.append(xlsx)
+        return b"%PDF-1.4 generado"
+
+    monkeypatch.setattr("coop_api.routers.recibos_archivos.xlsx_a_pdf", _convertir)
+    _guardar_recibo_solo_xlsx(db_conn, 501, socio_pedro)
+
+    r = client.get("/recibos/501/pdf", headers=AUTH)
+    assert r.status_code == 200
+    assert r.content == b"%PDF-1.4 generado"
+
+    # Segunda vez: sale de lo guardado, sin volver a convertir.
+    r = client.get("/recibos/501/pdf", headers=AUTH)
+    assert r.status_code == 200
+    assert len(llamadas) == 1
+
+
+def test_pdf_de_recibo_sin_pdf_ni_libreoffice_da_503(client: TestClient, db_conn, socio_pedro, monkeypatch):
+    from coop_api.recibos.pdf_converter import PdfConversionError
+
+    def _falla(_xlsx: bytes) -> bytes:
+        raise PdfConversionError("sin soffice")
+
+    monkeypatch.setattr("coop_api.routers.recibos_archivos.xlsx_a_pdf", _falla)
+    _guardar_recibo_solo_xlsx(db_conn, 502, socio_pedro)
+
+    r = client.get("/recibos/502/pdf", headers=AUTH)
+    assert r.status_code == 503
+    assert r.json()["error"]["codigo"] == "PDF_NO_DISPONIBLE"
+
+
+def test_pdf_de_recibo_inexistente_da_404(client: TestClient):
+    assert client.get("/recibos/9999/pdf", headers=AUTH).status_code == 404
+
+
 # ── Crear crédito ─────────────────────────────────────────────────────────────
 
 
