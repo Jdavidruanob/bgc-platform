@@ -18,6 +18,7 @@ from coop_bot.adaptadores.telegram import registrar_handlers, registrar_jobs
 from coop_bot.api.cliente import ApiClient
 from coop_bot.config import Config
 from coop_bot.nlu.llm_client import LlmClient
+from coop_bot.nlu.vocabulario import Vocabulario
 from coop_bot.nlu.whisper_client import WhisperClient
 from coop_bot.notificaciones.notificadores import construir_notificador
 
@@ -47,11 +48,15 @@ def main() -> None:
 
     application = ApplicationBuilder().token(config.telegram_bot_token).build()
     application.bot_data["config"] = config
-    application.bot_data["api_client"] = ApiClient(
-        base_url=config.coop_api_base_url, token=config.coop_api_token
+    api_client = ApiClient(base_url=config.coop_api_base_url, token=config.coop_api_token)
+    application.bot_data["api_client"] = api_client
+    application.bot_data["vocabulario"] = Vocabulario(api_client)
+    application.bot_data["whisper_client"] = WhisperClient(
+        api_key=config.openai_api_key, modelo=config.openai_modelo_transcripcion
     )
-    application.bot_data["whisper_client"] = WhisperClient(api_key=config.openai_api_key)
-    application.bot_data["llm_client"] = LlmClient(api_key=config.openai_api_key)
+    application.bot_data["llm_client"] = LlmClient(
+        api_key=config.openai_api_key, modelo=config.openai_modelo_nlu
+    )
     application.bot_data["notificador"] = construir_notificador(config)
 
     registrar_handlers(application)

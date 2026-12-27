@@ -16,8 +16,10 @@ _AYUDA_GENERAL = (
     "   Ej: «Juan retira 200 mil»\n"
     "• *Crear créditos*: para quién, el monto y en cuántas cuotas.\n"
     "   Ej: «Un crédito para Pedro de un millón a 12 cuotas»\n"
+    "• *Sin mora*: agrégalo al pago y no se cobra mora.\n"
+    "   Ej: «María paga 2 cuotas de la letra 450 sin mora»\n"
     "• *Consultas*: el saldo de un socio, las cuotas de un crédito, "
-    "o cuánto hay en caja.\n\n"
+    "cuánto hay en caja, o una familia («la familia Toro Luna»).\n\n"
     "Puedes escribirme o mandarme una nota de voz. "
     "Si te falta algún dato, yo te lo pregunto."
 )
@@ -56,7 +58,9 @@ _AYUDA_PAGO = (
     "• «Paga 2 cuotas de la letra 450»\n"
     "• «1 cuota de la letra 350 y 2 de la 455» (varias letras a la vez)\n"
     "• «Paga 1 cuota de todos los créditos de Magaly»\n"
-    "También puede ser un abono a capital: «Abona 100 mil a la letra 320»."
+    "También puede ser un abono a capital: «Abona 100 mil a la letra 320».\n"
+    "Si no dices nada de la mora, se cobra a las cuotas atrasadas. Si no quieres "
+    "cobrarla, dilo: «paga 1 cuota de la 450 sin mora»."
 )
 
 _AYUDA_RETIRO = "Para registrar un retiro dime quién retira y cuánto.\nEjemplo: «Juan Pérez retira 200 mil»."
@@ -65,7 +69,9 @@ _AYUDA_CONSULTA = (
     "Puedo consultarte:\n"
     "• El saldo de un socio: «¿Cuánto tiene Pedro Gómez?»\n"
     "• Las cuotas pendientes de un crédito: «Cuotas de la letra 450»\n"
-    "• Cuánto hay en caja: «¿Cómo está la caja?»"
+    "• Cuánto hay en caja: «¿Cómo está la caja?»\n"
+    "• Una familia y sus saldos: «¿Cuánto tiene la familia Toro Luna?»\n"
+    "• Las familias que hay: «¿Qué familias hay?»"
 )
 
 _POR_TEMA: dict[str, str] = {

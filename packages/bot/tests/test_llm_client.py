@@ -116,3 +116,46 @@ async def test_interpretar_usa_el_modelo_configurado(mocker: MockerFixture) -> N
     _, kwargs = create.call_args
     assert kwargs["model"] == "gpt-4o"
     assert kwargs["temperature"] == 0
+
+
+async def test_interpretar_manda_la_lista_de_socios_como_contexto(mocker: MockerFixture) -> None:
+    create = _mock_create(mocker, json.dumps({"intencion": "consultar_caja"}))
+
+    await LlmClient(api_key="sk-test").interpretar(
+        "cuanto hay en caja", "Socios de la cooperativa: Magaly Ruano"
+    )
+
+    mensajes = create.call_args.kwargs["messages"]
+    assert any("Magaly Ruano" in m["content"] for m in mensajes if m["role"] == "system")
+    assert mensajes[-1] == {"role": "user", "content": "cuanto hay en caja"}
+
+
+async def test_interpretar_cae_al_modelo_de_respaldo_si_el_principal_falla(mocker: MockerFixture) -> None:
+    mock_openai_cls = mocker.patch("coop_bot.nlu.llm_client.AsyncOpenAI")
+    create = AsyncMock(
+        side_effect=[
+            RuntimeError("sin acceso"),
+            _respuesta_openai(json.dumps({"intencion": "consultar_caja"})),
+        ]
+    )
+    mock_openai_cls.return_value.chat.completions.create = create
+
+    intencion = await LlmClient(api_key="sk-test").interpretar("caja")
+
+    assert intencion.intencion == "consultar_caja"
+    assert [c.kwargs["model"] for c in create.call_args_list] == ["gpt-4.1", "gpt-4o-mini"]
+
+
+async def test_interpretar_sin_mora(mocker: MockerFixture) -> None:
+    contenido = json.dumps(
+        {
+            "intencion": "registrar_pago",
+            "recibi_de": None,
+            "pagos": [{"letra_id_hint": "450", "n_cuotas": 1, "sin_mora": True}],
+        }
+    )
+    _mock_create(mocker, contenido)
+
+    intencion = await LlmClient(api_key="sk-test").interpretar("paga una cuota de la 450 sin mora")
+
+    assert intencion.pagos[0].sin_mora is True  # type: ignore[union-attr]

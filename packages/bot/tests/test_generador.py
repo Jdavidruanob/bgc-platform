@@ -80,5 +80,6 @@ def test_generar_pdf_tabla_cuotas_no_esta_vacio() -> None:
 
 
 def test_nombres_de_archivo() -> None:
-    assert nombre_archivo_recibo(47) == "recibo_47.pdf"
+    assert nombre_archivo_recibo(47) == "Recibo_47.pdf"
+    assert nombre_archivo_recibo(1, "2027-01-05") == "Recibo_1_20270105.pdf"
     assert nombre_archivo_cuotas(450) == "cuotas_letra_450.pdf"

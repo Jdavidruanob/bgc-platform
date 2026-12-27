@@ -29,7 +29,9 @@ from coop_bot.dialogo.estados import (
     RespuestaDialogo,
     SesionDialogo,
 )
+from coop_bot.dialogo.lenguaje import es_agradecimiento, es_saludo
 from coop_bot.nlu.llm_client import LlmClient
+from coop_bot.nlu.vocabulario import Vocabulario
 from coop_bot.nlu.whisper_client import WhisperClient
 from coop_bot.notificaciones.entregas import consultar_entregas
 from coop_bot.notificaciones.procesador import ResumenProcesamiento, procesar_pendientes
@@ -41,28 +43,6 @@ _CLAVE_SESION = "sesion"
 _INTERVALO_NOTIFICACIONES_SEGUNDOS = 60
 # Colombia no tiene horario de verano: UTC-5 fijo todo el año.
 _HORA_RECORDATORIOS_MORA = time(hour=9, minute=0, tzinfo=timezone(timedelta(hours=-5)))
-
-_SALUDOS = {
-    "hola",
-    "buenas",
-    "buenos dias",
-    "buenos días",
-    "buenas tardes",
-    "buenas noches",
-    "hey",
-    "ola",
-    "que mas",
-    "qué más",
-    "hola bot",
-}
-_AGRADECIMIENTOS = {
-    "gracias",
-    "muchas gracias",
-    "mil gracias",
-    "listo gracias",
-    "vale",
-    "ok gracias",
-}
 
 
 def _nombre_operador(update: Update) -> str:
@@ -79,23 +59,12 @@ def _mensaje_bienvenida(update: Update) -> str:
     return (
         f"{saludo}, soy tu asistente de la cooperativa BGC. ¿En qué te ayudo hoy?\n\n"
         "Puedes pedirme registrar un aporte, un pago de cuota, un retiro, "
-        "crear un crédito, o consultarme el saldo de un socio, las cuotas de un "
-        "crédito, o cuánto hay en caja. También entiendo notas de voz.\n\n"
+        "crear un crédito, o consultarme el saldo de un socio o de una familia, las "
+        "cuotas de un crédito, o cuánto hay en caja. También entiendo notas de voz, "
+        "y puedes decirme «sin mora» si a un pago no se le cobra la mora.\n\n"
         "Si no sabes cómo pedir algo, pregúntame — por ejemplo «¿qué necesitas "
         "para crear un crédito?» y te explico."
     )
-
-
-def _texto_normalizado(texto: str) -> str:
-    return texto.strip().lower().rstrip(".!¡?¿").strip()
-
-
-def _es_saludo(texto: str) -> bool:
-    return _texto_normalizado(texto) in _SALUDOS
-
-
-def _es_agradecimiento(texto: str) -> bool:
-    return _texto_normalizado(texto) in _AGRADECIMIENTOS
 
 
 def registrar_handlers(application: Application) -> None:
@@ -302,7 +271,9 @@ async def on_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     audio_bytes = bytes(await archivo.download_as_bytearray())
 
     try:
-        texto = await _whisper_client(context).transcribir(audio_bytes)
+        vocabulario = _vocabulario(context)
+        nombres = await vocabulario.para_audio() if vocabulario else None
+        texto = await _whisper_client(context).transcribir(audio_bytes, nombres=nombres)
     except Exception:  # noqa: BLE001 - cualquier falla de Whisper es recuperable
         logger.exception("Fallo al transcribir audio del chat %s", chat_id)
         await enviar_texto(context, chat_id, "No pude procesar tu nota de voz, intenta de nuevo.")
@@ -334,17 +305,19 @@ async def _procesar_texto_entrante(update: Update, context: ContextTypes.DEFAULT
     elif sesion.estado == EstadoDialogo.ESPERANDO_CONFIRMACION_WPP:
         respuesta = await maquina.recibir_confirmacion_wpp(texto)
     elif sesion.estado == EstadoDialogo.ESPERANDO_MENSAJE:
-        if _es_saludo(texto):
+        if es_saludo(texto):
             await enviar_texto(context, chat_id, _mensaje_bienvenida(update))
             return
-        if _es_agradecimiento(texto):
+        if es_agradecimiento(texto):
             nombre = _nombre_operador(update)
             despedida = f"Con gusto, {nombre}." if nombre else "Con gusto."
             await enviar_texto(context, chat_id, f"{despedida} Aquí estoy si necesitas algo más.")
             return
         texto_para_llm = f"{sesion.texto_acumulado}. {texto}" if sesion.texto_acumulado else texto
         try:
-            intencion = await _llm_client(context).interpretar(texto_para_llm)
+            vocabulario = _vocabulario(context)
+            contexto = await vocabulario.para_llm() if vocabulario else None
+            intencion = await _llm_client(context).interpretar(texto_para_llm, contexto)
         except Exception:  # noqa: BLE001 - cualquier falla del LLM es recuperable
             logger.exception("Fallo al interpretar mensaje del chat %s", chat_id)
             await enviar_texto(context, chat_id, "No pude interpretar tu mensaje, intenta de nuevo.")
@@ -452,6 +425,10 @@ def _api_client(context: ContextTypes.DEFAULT_TYPE) -> ApiClient:
 
 def _whisper_client(context: ContextTypes.DEFAULT_TYPE) -> WhisperClient:
     return cast(WhisperClient, context.bot_data["whisper_client"])
+
+
+def _vocabulario(context: ContextTypes.DEFAULT_TYPE) -> Vocabulario | None:
+    return cast("Vocabulario | None", context.bot_data.get("vocabulario"))
 
 
 def _llm_client(context: ContextTypes.DEFAULT_TYPE) -> LlmClient:

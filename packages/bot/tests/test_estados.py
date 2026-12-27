@@ -14,6 +14,7 @@ from coop_contracts.intenciones import (
     IntDevolucionTotal,
     IntIncompleta,
     IntLiquidacionLetra,
+    IntListarFamilias,
     IntListarSocios,
     IntPagoSalario,
     IntPedirExcel,
@@ -542,3 +543,62 @@ async def test_idempotency_key_se_genera_una_sola_vez_al_confirmar(
     # tras completar la operación con éxito la sesión se resetea
     assert maquina.sesion.idempotency_key is None
     assert respuesta.documento_pdf is not None
+
+
+# ── Sin mora, confirmaciones naturales y familias ────────────────────────────
+
+
+async def test_pago_sin_mora_lo_dice_el_resumen_y_va_al_api(api_client: ApiClient, mocker) -> None:
+    maquina = _maquina(api_client)
+    respuesta = await maquina.procesar_intencion(
+        IntRegPago(
+            intencion="registrar_pago",
+            pagos=[PagoItem(letra_id_hint="450", n_cuotas=1, sin_mora=True)],
+        )
+    )
+    assert "SIN mora" in respuesta.texto
+    assert maquina.sesion.plan is not None
+    assert maquina.sesion.plan.pagos[0].cobrar_mora is False
+
+    espia = mocker.spy(api_client, "registrar_pagos")
+    await maquina.recibir_confirmacion("sí")
+    enviado = espia.call_args.args[0]
+    assert enviado.pagos[0].cobrar_mora is False
+
+
+async def test_pago_sin_decir_nada_de_mora_se_cobra(api_client: ApiClient) -> None:
+    maquina = _maquina(api_client)
+    respuesta = await maquina.procesar_intencion(
+        IntRegPago(intencion="registrar_pago", pagos=[PagoItem(letra_id_hint="450", n_cuotas=1)])
+    )
+    assert "SIN mora" not in respuesta.texto
+    assert maquina.sesion.plan is not None
+    assert maquina.sesion.plan.pagos[0].cobrar_mora is True
+
+
+async def test_confirmacion_con_palabras_naturales(api_client: ApiClient) -> None:
+    maquina = _maquina(api_client)
+    await maquina.procesar_intencion(
+        IntRegPago(intencion="registrar_pago", pagos=[PagoItem(letra_id_hint="450", n_cuotas=1)])
+    )
+    respuesta = await maquina.recibir_confirmacion("Sí señor, hágale.")
+    assert maquina.sesion.estado == EstadoDialogo.ESPERANDO_MENSAJE
+    assert respuesta.documento_pdf is not None
+
+
+async def test_confirmacion_con_correccion_no_registra(api_client: ApiClient) -> None:
+    maquina = _maquina(api_client)
+    await maquina.procesar_intencion(
+        IntRegPago(intencion="registrar_pago", pagos=[PagoItem(letra_id_hint="450", n_cuotas=1)])
+    )
+    respuesta = await maquina.recibir_confirmacion("sí pero son dos cuotas")
+    assert maquina.sesion.estado == EstadoDialogo.ESPERANDO_CONFIRMACION
+    assert respuesta.documento_pdf is None
+    assert "no entendí" in respuesta.texto.lower()
+
+
+async def test_listar_familias(api_client: ApiClient) -> None:
+    maquina = _maquina(api_client)
+    respuesta = await maquina.procesar_intencion(IntListarFamilias(intencion="listar_familias"))
+    assert maquina.sesion.estado == EstadoDialogo.ESPERANDO_MENSAJE
+    assert "Familias" in respuesta.texto

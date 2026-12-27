@@ -9,6 +9,7 @@ programa/cancela el job es el adaptador de Telegram.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -31,6 +32,7 @@ from coop_contracts.intenciones import (
     Intencion,
     IntIncompleta,
     IntLiquidacionLetra,
+    IntListarFamilias,
     IntListarSocios,
     IntPagoSalario,
     IntPedirExcel,
@@ -47,6 +49,7 @@ from coop_contracts.respuestas import (
     CrearCreditoRequest,
     CreditoResumen,
     DevolucionTotalRequest,
+    FamiliaResumen,
     PagoReqItem,
     PagosRequest,
     RetirosRequest,
@@ -57,6 +60,7 @@ from coop_contracts.respuestas import (
 from coop_bot.api.cliente import ApiClient, ApiError
 from coop_bot.dialogo.ayuda import texto_ayuda
 from coop_bot.dialogo.entidades import (
+    ResolucionSocio,
     SocioResuelto,
     formatear_lista_letras,
     formatear_lista_socios,
@@ -64,6 +68,8 @@ from coop_bot.dialogo.entidades import (
     resolver_letra,
     resolver_socio,
 )
+from coop_bot.dialogo.familias import buscar_familia, formatear_familia, formatear_lista_familias
+from coop_bot.dialogo.lenguaje import es_afirmacion, es_negacion
 from coop_bot.dialogo.resumen import PROMPT_CONFIRMACION, construir_resumen, formatear_monto
 from coop_bot.pdf.generador import (
     ReciboData,
@@ -82,9 +88,6 @@ TIMEOUT_SEGUNDOS = 300  # 5 minutos
 
 # Límite físico de las plantillas: máximo 6 aportes y 6 pagos por recibo.
 _MAX_FILAS = 6
-
-_AFIRMACIONES = {"si", "sí", "confirmo", "dale", "ok", "listo", "correcto", "s"}
-_NEGACIONES = {"no", "cancelar", "cancela", "n"}
 
 
 class EstadoDialogo(StrEnum):
@@ -164,6 +167,8 @@ class PagoResuelto:
     nombre_socio: str
     n_cuotas: int
     abono_capital: int
+    # False = el operador dijo "sin mora": no se cobra mora a este pago.
+    cobrar_mora: bool = True
 
 
 @dataclass
@@ -241,6 +246,7 @@ class MaquinaEstados:
             | IntListarSocios
             | IntConsultarCreditos
             | IntConsultarFamilia
+            | IntListarFamilias
             | IntLiquidacionLetra,
         ):
             self.sesion.texto_acumulado = None
@@ -397,10 +403,21 @@ class MaquinaEstados:
         intencion = self.sesion.intencion
         assert intencion is not None
 
+        if isinstance(intencion, IntListarFamilias):
+            return await self._ejecutar_consulta()
+        if isinstance(intencion, IntConsultarFamilia):
+            # «La familia Toro Luna»: si lo dicho es el nombre de una familia, se
+            # contesta directo sin buscar un socio con ese nombre.
+            familia = buscar_familia(await self._familias(), intencion.socio)
+            if familia is not None:
+                return self._responder_consulta(formatear_familia(familia))
+
         for nombre in _nombres_socios(intencion):
             if nombre in self.sesion.socios:
                 continue
             resolucion = await resolver_socio(self.cliente, nombre)
+            if resolucion.estado == "no_encontrado" and _es_aporte_de_familia(intencion, nombre):
+                resolucion = await self._resolver_por_familia(nombre) or resolucion
             if resolucion.estado == "no_encontrado":
                 return self._cancelar(
                     f"No encontré ningún socio llamado '{nombre}'. Verifica el nombre e intenta de nuevo."
@@ -459,6 +476,7 @@ class MaquinaEstados:
             | IntListarSocios
             | IntConsultarCreditos
             | IntConsultarFamilia
+            | IntListarFamilias
             | IntLiquidacionLetra,
         ):
             return await self._ejecutar_consulta()
@@ -511,7 +529,11 @@ class MaquinaEstados:
                 if not creditos:
                     return self._cancelar(f"{socio.nombre_completo} no tiene créditos activos.")
                 for c in creditos:
-                    pagos.append(PagoResuelto(c.letra_id, socio.id, socio.nombre_completo, pago.n_cuotas, 0))
+                    pagos.append(
+                        PagoResuelto(
+                            c.letra_id, socio.id, socio.nombre_completo, pago.n_cuotas, 0, not pago.sin_mora
+                        )
+                    )
             elif pago.letra_id_hint is not None:
                 letra_id = _parsear_letra(pago.letra_id_hint)
                 if letra_id is None:
@@ -523,14 +545,23 @@ class MaquinaEstados:
                 nombre_socio = credito.socios[0].nombre_completo if credito.socios else f"letra {letra_id}"
                 socio_id = credito.socios[0].id if credito.socios else 0
                 pagos.append(
-                    PagoResuelto(letra_id, socio_id, nombre_socio, pago.n_cuotas, pago.abono_capital)
+                    PagoResuelto(
+                        letra_id, socio_id, nombre_socio, pago.n_cuotas, pago.abono_capital, not pago.sin_mora
+                    )
                 )
             else:
                 assert pago.nombre is not None
                 socio = self.sesion.socios[pago.nombre]
                 letra_id = self.sesion.letras[pago.nombre]
                 pagos.append(
-                    PagoResuelto(letra_id, socio.id, socio.nombre_completo, pago.n_cuotas, pago.abono_capital)
+                    PagoResuelto(
+                        letra_id,
+                        socio.id,
+                        socio.nombre_completo,
+                        pago.n_cuotas,
+                        pago.abono_capital,
+                        not pago.sin_mora,
+                    )
                 )
 
         if len(aportes) > _MAX_FILAS or len(pagos) > _MAX_FILAS:
@@ -632,6 +663,8 @@ class MaquinaEstados:
                 texto = await self._consultar_creditos(intencion)
             elif isinstance(intencion, IntConsultarFamilia):
                 texto = await self._consultar_familia(intencion)
+            elif isinstance(intencion, IntListarFamilias):
+                texto = formatear_lista_familias(await self._familias())
             elif isinstance(intencion, IntLiquidacionLetra):
                 texto, documentos = await self._liquidacion_letras(intencion)
             else:
@@ -687,13 +720,38 @@ class MaquinaEstados:
             )
         return "\n".join(lineas)
 
+    async def _familias(self) -> list[FamiliaResumen]:
+        """Familias para reconocer «la familia X». Es un extra: si el API no las da,
+        se sigue como si no existieran en vez de tumbar la operación."""
+        try:
+            return (await self.cliente.listar_familias()).familias
+        except ApiError:
+            return []
+
+    def _responder_consulta(self, texto: str) -> RespuestaDialogo:
+        self._reset_operacion()
+        self.sesion.estado = EstadoDialogo.ESPERANDO_MENSAJE
+        return RespuestaDialogo(texto=texto, cancelar_timeout=True)
+
+    async def _resolver_por_familia(self, nombre: str) -> ResolucionSocio | None:
+        """Para «la familia Toro Luna aporta 30 mil cada uno»: el nombre no es de
+        un socio sino de una familia; se toma uno de sus miembros como punto de
+        entrada (el aporte se aplica a toda la familia)."""
+        familia = buscar_familia(await self._familias(), nombre)
+        if familia is None or not familia.miembros:
+            return None
+        miembro = familia.miembros[0]
+        resuelto = SocioResuelto(id=miembro.id, nombre_completo=miembro.nombre_completo, saldo=miembro.saldo)
+        return ResolucionSocio(query=nombre, estado="resuelto", resuelto=resuelto)
+
     async def _consultar_familia(self, intencion: IntConsultarFamilia) -> str:
         resuelto = self.sesion.socios[intencion.socio]
         resp = await self.cliente.get_familia(resuelto.id)
         if len(resp.miembros) <= 1:
             return f"{resuelto.nombre_completo} no tiene familia registrada (solo aparece él/ella)."
         total = sum(m.saldo for m in resp.miembros)
-        lineas = [f"Familia de {resuelto.nombre_completo} ({len(resp.miembros)} socios):"]
+        titulo = f"Familia {resp.nombre}" if resp.nombre else f"Familia de {resuelto.nombre_completo}"
+        lineas = [f"{titulo} ({len(resp.miembros)} socios):"]
         for m in resp.miembros:
             lineas.append(f"• {m.nombre_completo}: {formatear_monto(m.saldo)}")
         lineas.append(f"Saldo total de la familia: {formatear_monto(total)}")
@@ -744,7 +802,8 @@ class MaquinaEstados:
 
         if doc.tipo == "recibo":
             xlsx = await self.cliente.descargar_xlsx_recibo(doc.id)
-            nombre = f"Recibo_{doc.id}.xlsx"
+            numero, fecha = await self.cliente.info_recibo(doc.id)
+            nombre = nombre_archivo_recibo(numero, fecha).replace(".pdf", ".xlsx")
         elif doc.tipo == "liquidacion_credito":
             xlsx = await self.cliente.descargar_xlsx_liquidacion(doc.id)
             nombre = f"Liquidacion_letra_{doc.id}.xlsx"
@@ -799,10 +858,15 @@ class MaquinaEstados:
         # Primero se intenta el PDF autoritativo generado por el API a partir
         # de las plantillas Excel del BGC-software. Si el API no lo tiene
         # (entorno sin LibreOffice) se cae al PDF simple de reportlab.
+        numero, fecha = await self.cliente.info_recibo(datos.recibo_id)
         pdf_bytes_api = await self.cliente.descargar_pdf_recibo(datos.recibo_id)
-        pdf_bytes = pdf_bytes_api if pdf_bytes_api is not None else generar_pdf_recibo(datos)
+        pdf_bytes = (
+            pdf_bytes_api
+            if pdf_bytes_api is not None
+            else generar_pdf_recibo(dataclasses.replace(datos, recibo_id=numero))
+        )
         self.sesion.ultimo_documento = DocumentoReciente(tipo="recibo", id=datos.recibo_id)
-        return pdf_bytes, nombre_archivo_recibo(datos.recibo_id)
+        return pdf_bytes, nombre_archivo_recibo(numero, fecha)
 
     async def _ejecutar_plan(self, key: str) -> ReciboData:
         plan = self.sesion.plan
@@ -814,6 +878,7 @@ class MaquinaEstados:
                 letra_id=p.letra_id,
                 n_cuotas=p.n_cuotas,
                 abono_capital=p.abono_capital,
+                cobrar_mora=p.cobrar_mora,
             )
             for p in plan.pagos
         ]
@@ -879,7 +944,8 @@ class MaquinaEstados:
             f"Saldo en caja: {formatear_monto(resp.saldo_caja_nuevo)}"
         )
         pdf_bytes = await self.cliente.descargar_pdf_recibo(resp.recibo_id)
-        nombre_pdf = f"Devolucion_total_{resp.recibo_id}.pdf" if pdf_bytes is not None else None
+        numero, _ = await self.cliente.info_recibo(resp.recibo_id)
+        nombre_pdf = f"Devolucion_total_{numero}.pdf" if pdf_bytes is not None else None
         self.sesion.ultimo_documento = DocumentoReciente(tipo="recibo", id=resp.recibo_id)
         return texto, pdf_bytes, nombre_pdf
 
@@ -916,7 +982,8 @@ class MaquinaEstados:
             f"Saldo en caja: {formatear_monto(resp.saldo_caja_nuevo)}"
         )
         pdf_bytes = await self.cliente.descargar_pdf_recibo(resp.recibo_id)
-        nombre_pdf = f"Salario_{resp.mes}_{resp.recibo_id}.pdf" if pdf_bytes is not None else None
+        numero, _ = await self.cliente.info_recibo(resp.recibo_id)
+        nombre_pdf = f"Salario_{resp.mes}_{numero}.pdf" if pdf_bytes is not None else None
         self.sesion.ultimo_documento = DocumentoReciente(tipo="recibo", id=resp.recibo_id)
         return texto, pdf_bytes, nombre_pdf
 
@@ -958,6 +1025,14 @@ def _partes_registro(
     if isinstance(intencion, IntRegCombinado):
         return list(intencion.aportes), list(intencion.pagos), intencion.recibi_de
     return [], [], None
+
+
+def _es_aporte_de_familia(intencion: Intencion, nombre: str) -> bool:
+    """El nombre dicho pertenece a un aporte marcado «a toda la familia»."""
+    aportes, _, recibi_de = _partes_registro(intencion)
+    return any(a.familia and a.nombre == nombre for a in aportes) or (
+        recibi_de == nombre and any(a.familia for a in aportes)
+    )
 
 
 def _nombres_socios(intencion: Intencion) -> list[str]:
@@ -1057,7 +1132,8 @@ def _resumen_plan(plan: PlanRecibo) -> str:
                 modo = f"{p.n_cuotas} cuota(s)"
             else:
                 modo = f"abono a capital de {formatear_monto(p.abono_capital)}"
-            lineas.append(f"- Letra {p.letra_id} ({p.nombre_socio}): {modo}")
+            sin_mora = " — SIN mora" if not p.cobrar_mora else ""
+            lineas.append(f"- Letra {p.letra_id} ({p.nombre_socio}): {modo}{sin_mora}")
     lineas.append("")
     lineas.append(PROMPT_CONFIRMACION)
     return "\n".join(lineas)
@@ -1093,13 +1169,9 @@ def _pregunta_por_faltantes(intencion_detectada: str, campos: list[str]) -> str:
     return f"{encabezado} {' '.join(preguntas)}"
 
 
-def _normalizar(texto: str) -> str:
-    return texto.strip().lower()
-
-
 def _es_afirmacion(texto: str) -> bool:
-    return _normalizar(texto) in _AFIRMACIONES
+    return es_afirmacion(texto)
 
 
 def _es_negacion(texto: str) -> bool:
-    return _normalizar(texto) in _NEGACIONES
+    return es_negacion(texto)

@@ -18,6 +18,7 @@ from coop_contracts.notificador import Notificador, ParamsPlantilla, ParamsRecor
 from coop_contracts.respuestas import NotificacionPendiente
 
 from coop_bot.api.cliente import ApiClient, ApiError
+from coop_bot.pdf.generador import nombre_archivo_recibo
 
 logger = logging.getLogger(__name__)
 
@@ -180,7 +181,8 @@ async def _descargar_documento(
     try:
         if notificacion.documento_tipo == "recibo":
             pdf = await cliente.descargar_pdf_recibo(notificacion.documento_id)
-            nombre = f"Recibo_{notificacion.documento_id}.pdf"
+            numero, fecha = await cliente.info_recibo(notificacion.documento_id)
+            nombre = nombre_archivo_recibo(numero, fecha)
         elif notificacion.documento_tipo == "liquidacion":
             pdf = await cliente.descargar_pdf_liquidacion(notificacion.documento_id)
             nombre = f"Liquidacion_letra_{notificacion.documento_id}.pdf"

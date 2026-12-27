@@ -25,6 +25,7 @@ from coop_contracts.respuestas import (
     EntregasAvisadasRequest,
     EntregasPorAvisarResponse,
     FamiliaResponse,
+    FamiliasResponse,
     NotificacionesPendientesResponse,
     PagosRequest,
     PagosResponse,
@@ -104,6 +105,9 @@ class ApiClient:
 
     async def listar_socios(self) -> SociosSearchResponse:
         return await self._get("/socios/lista", {}, SociosSearchResponse)
+
+    async def listar_familias(self) -> FamiliasResponse:
+        return await self._get("/familias", {}, FamiliasResponse)
 
     async def get_familia(self, socio_id: int) -> FamiliaResponse:
         return await self._get(f"/socios/{socio_id}/familia", {}, FamiliaResponse)
@@ -226,6 +230,19 @@ class ApiClient:
         await self._client.post("/test/reset")
 
     # ── Recibos ──────────────────────────────────────────────────────────────
+
+    async def info_recibo(self, recibo_id: int) -> tuple[int, str | None]:
+        """(número que se muestra del recibo, fecha 'YYYY-MM-DD'). El número
+        arranca en 1 cada año fiscal y no es el id. Si el API no lo responde se
+        cae al id: un nombre de archivo feo es mejor que perder el comprobante."""
+        try:
+            response = await self._pedir(lambda: self._client.get(f"/recibos/{recibo_id}/info"))
+            if response.is_error:
+                return recibo_id, None
+            datos = response.json()
+            return int(datos["numero"]), str(datos["fecha"])
+        except (ApiError, ValueError, KeyError, TypeError):
+            return recibo_id, None
 
     async def descargar_pdf_recibo(self, recibo_id: int) -> bytes | None:
         """Devuelve los bytes del PDF del recibo generado por el API.

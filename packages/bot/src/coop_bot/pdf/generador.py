@@ -183,8 +183,11 @@ def generar_pdf_tabla_cuotas(letra_id: int, cuotas: list[CuotaPendiente], deuda_
     return buffer.getvalue()
 
 
-def nombre_archivo_recibo(recibo_id: int) -> str:
-    return f"recibo_{recibo_id}.pdf"
+def nombre_archivo_recibo(numero: int, fecha: str | None = None) -> str:
+    """`Recibo_<número>_<YYYYMMDD>.pdf`, como los nombra la app de escritorio.
+    `numero` es el número que se muestra del recibo (arranca en 1 cada año)."""
+    sufijo = f"_{fecha.replace('-', '')[:8]}" if fecha else ""
+    return f"Recibo_{numero}{sufijo}.pdf"
 
 
 def nombre_archivo_cuotas(letra_id: int) -> str:
