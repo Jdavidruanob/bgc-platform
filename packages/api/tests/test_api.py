@@ -949,3 +949,67 @@ def test_entregas_por_avisar_y_marcarlas_avisadas(client: TestClient, db_conn: A
 
 def test_entregas_por_avisar_exige_autenticacion(client: TestClient):
     assert client.get("/notificaciones/entregas-por-avisar").status_code in (401, 403)
+
+
+# ── Sin mora, número de recibo y familias ─────────────────────────────────────
+
+
+def _pagar_cuota_atrasada(client: TestClient, socio: int, letra: int, **extra: Any) -> dict:
+    # La letra de la fixture arranca en 2025: la cuota 1 está muy atrasada.
+    r = client.post(
+        "/operaciones/pagos",
+        json={
+            "recibi_de_id": socio,
+            "pagos": [{"socio_id": socio, "letra_id": letra, "n_cuotas": 1, **extra}],
+        },
+        headers=_idem(),
+    )
+    assert r.status_code == 201
+    return r.json()["pagos"][0]
+
+
+def test_pago_atrasado_cobra_mora_por_defecto(client: TestClient, socio_pedro, credito_pedro, db_conn):
+    _pagar_cuota_atrasada(client, socio_pedro, credito_pedro)
+    cur = db_conn.cursor()
+    cur.execute("SELECT SUM(abono_mora) FROM detalle_recibo WHERE credito_letra = %s", (credito_pedro,))
+    assert int(cur.fetchone()[0] or 0) > 0
+
+
+def test_pago_sin_mora_no_cobra_mora(client: TestClient, socio_pedro, credito_pedro, db_conn):
+    _pagar_cuota_atrasada(client, socio_pedro, credito_pedro, cobrar_mora=False)
+    cur = db_conn.cursor()
+    cur.execute("SELECT SUM(abono_mora) FROM detalle_recibo WHERE credito_letra = %s", (credito_pedro,))
+    assert int(cur.fetchone()[0] or 0) == 0
+
+
+def test_info_recibo_da_numero_y_fecha(client: TestClient, socio_pedro):
+    r = client.post(
+        "/operaciones/aportes",
+        json={"recibi_de_id": socio_pedro, "aportes": [{"socio_id": socio_pedro, "monto": 50000}]},
+        headers=_idem(),
+    )
+    recibo_id = r.json()["recibo_id"]
+    info = client.get(f"/recibos/{recibo_id}/info", headers=AUTH)
+    assert info.status_code == 200
+    assert info.json()["recibo_id"] == recibo_id
+    assert info.json()["numero"] >= 1
+    assert len(info.json()["fecha"]) == 10
+    assert client.get("/recibos/999999/info", headers=AUTH).status_code == 404
+
+
+def test_listar_familias_agrupa_miembros_activos(client: TestClient, socio_pedro, socio_maria, db_conn):
+    cur = db_conn.cursor()
+    cur.execute("INSERT INTO familias (nombre) VALUES ('Gómez')")
+    cur.execute("SELECT id FROM familias WHERE nombre = 'Gómez'")
+    fid = cur.fetchone()[0]
+    cur.execute("UPDATE socios SET familia_id = %s WHERE id IN (%s, %s)", (fid, socio_pedro, socio_maria))
+    db_conn.commit()
+
+    r = client.get("/familias", headers=AUTH)
+    assert r.status_code == 200
+    familias = r.json()["familias"]
+    assert [f["nombre"] for f in familias] == ["Gómez"]
+    assert len(familias[0]["miembros"]) == 2
+
+    r2 = client.get(f"/socios/{socio_pedro}/familia", headers=AUTH)
+    assert r2.json()["nombre"] == "Gómez"

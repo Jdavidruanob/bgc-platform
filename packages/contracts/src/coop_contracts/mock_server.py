@@ -43,6 +43,8 @@ from coop_contracts.respuestas import (
     ErrorDetail,
     ErrorResponse,
     FamiliaResponse,
+    FamiliaResumen,
+    FamiliasResponse,
     HealthOk,
     MiembroFamilia,
     NotificacionesPendientesResponse,
@@ -209,6 +211,28 @@ def get_socio(socio_id: int, _auth: AuthDep = None) -> SocioDetalle:
         saldo=s["saldo"],
         creditos_activos=s["creditos_activos"],
     )
+
+
+@app.get("/familias")
+def listar_familias(_auth: AuthDep = None) -> FamiliasResponse:
+    por_familia: dict[int, list[Any]] = {}
+    for s in _state["socios"]:
+        if s.get("familia_id") is not None:
+            por_familia.setdefault(s["familia_id"], []).append(s)
+    familias = [
+        FamiliaResumen(
+            id=fid,
+            nombre=f"Familia {fid}",
+            miembros=[
+                MiembroFamilia(
+                    id=m["id"], nombre_completo=f"{m['nombres']} {m['apellidos']}", saldo=m["saldo"]
+                )
+                for m in miembros
+            ],
+        )
+        for fid, miembros in por_familia.items()
+    ]
+    return FamiliasResponse(familias=familias)
 
 
 @app.get("/socios/{socio_id}/familia")

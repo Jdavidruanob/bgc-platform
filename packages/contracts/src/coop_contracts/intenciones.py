@@ -28,6 +28,10 @@ class PagoItem(BaseModel):
     )
     n_cuotas: Annotated[int, Field(ge=0)] = 0
     abono_capital: Annotated[int, Field(ge=0)] = 0
+    sin_mora: bool = Field(
+        default=False,
+        description="True solo si el operador pidió explícitamente que NO se cobre mora.",
+    )
 
     @model_validator(mode="after")
     def validar_modo_pago(self) -> PagoItem:
@@ -121,7 +125,15 @@ class IntConsultarCreditos(BaseModel):
 
 class IntConsultarFamilia(BaseModel):
     intencion: Literal["consultar_familia"]
+    # Nombre de un socio de la familia o el nombre de la familia misma
+    # ("la familia Toro Luna").
     socio: str
+
+
+class IntListarFamilias(BaseModel):
+    """El operador pide ver las familias de la cooperativa."""
+
+    intencion: Literal["listar_familias"]
 
 
 class IntPedirExcel(BaseModel):
@@ -182,6 +194,7 @@ Intencion = (
     | IntListarSocios
     | IntConsultarCreditos
     | IntConsultarFamilia
+    | IntListarFamilias
     | IntLiquidacionLetra
     | IntPagoSalario
     | IntPedirExcel

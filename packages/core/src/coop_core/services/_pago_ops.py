@@ -1,12 +1,13 @@
 """Helpers compartidos por PagoService y CombinadoService."""
 
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 from coop_core.db.connection import DbConnection, DbCursor
 from coop_core.repositories.auxiliar_repo import AuxiliarRepository
 from coop_core.repositories.liquidaciones_repo import LiquidacionesRepository
 from coop_core.services.amortization import calculate_mora
+from coop_core.utils.fecha import esta_vencida
 
 
 def prepare_cuotas(
@@ -16,12 +17,13 @@ def prepare_cuotas(
     n_cuotas: int,
     hoy: date,
     tasa_mora: float,
+    cobrar_mora: bool = True,
 ) -> dict[str, Any]:
     cursor = conn.cursor()
     cursor.execute(
         """
         SELECT nro_cuota, valor_cuota, interes_mes, cuota_mensual,
-               saldo_capital, fecha_vencimiento
+               saldo_capital, fecha_vencimiento, COALESCE(mora_exenta, 0) AS mora_exenta
         FROM liquidaciones
         WHERE credito_letra = %s AND fecha_pago IS NULL
         ORDER BY nro_cuota LIMIT %s
@@ -37,7 +39,11 @@ def prepare_cuotas(
     mensajes: list[str] = []
     for raw in filas:
         fila = dict(zip(cols, raw, strict=False))
-        mora = calculate_mora(str(fila["fecha_vencimiento"]), hoy, int(fila["valor_cuota"]), tasa_mora)
+        mora = 0
+        # Una cuota que el operador marcó a mano como pendiente (`mora_exenta`)
+        # no cobra mora, y "sin mora" (cobrar_mora=False) apaga la mora de todas.
+        if cobrar_mora and not fila["mora_exenta"]:
+            mora = calculate_mora(str(fila["fecha_vencimiento"]), hoy, int(fila["valor_cuota"]), tasa_mora)
         costo_base = int(fila["valor_cuota"]) + int(fila["interes_mes"])
         items.append(
             {
@@ -49,7 +55,10 @@ def prepare_cuotas(
                 "int": int(fila["interes_mes"]),
             }
         )
-        mensajes.append(f"Cuota #{fila['nro_cuota']}")
+        etiqueta = f"Cuota #{fila['nro_cuota']}"
+        if mora > 0:
+            etiqueta += f" (+ ${mora:,} de mora)"
+        mensajes.append(etiqueta)
     return {
         "tipo": "CUOTAS_MANUAL",
         "socio_data": socio_data,
@@ -66,50 +75,66 @@ def prepare_abono(
     dinero_abono: int,
     hoy: date,
     tasa_mora: float,
+    cobrar_mora: bool = True,
 ) -> dict[str, Any]:
     nombre = f"{socio_data['nombres']} {socio_data['apellidos']}"
-    pendientes = liquidaciones.find_pending(letra_id)
+    pendientes = liquidaciones.find_pending_with_reference(letra_id)
     vencidas: list[dict[str, Any]] = []
     for cuota in pendientes:
-        f_venc = datetime.strptime(str(cuota["fecha_vencimiento"]), "%Y-%m-%d").date()
-        if f_venc >= hoy:
+        # Una cuota marcada a mano en la liquidación NO es vencida, sin importar
+        # la fecha: la marca del operador es la que manda.
+        if cuota["mora_exenta"]:
+            continue
+        if not esta_vencida(cuota["fecha_referencia"], hoy):
             break
-        mora = calculate_mora(str(cuota["fecha_vencimiento"]), hoy, int(cuota["valor_cuota"]), tasa_mora)
         base = int(cuota["valor_cuota"]) + int(cuota["interes_mes"])
+        mora = (
+            calculate_mora(str(cuota["fecha_vencimiento"]), hoy, int(cuota["valor_cuota"]), tasa_mora)
+            if cobrar_mora
+            else 0
+        )
         vencidas.append({"data": cuota, "costo_total": base + mora, "monto_base": base, "mora": mora})
 
-    temp = dinero_abono
-    pagables = 0
-    for v in vencidas:
-        if temp >= v["costo_total"]:
-            temp -= v["costo_total"]
-            pagables += 1
-        else:
-            if pagables == 0:
+    # El abono a capital dicho nunca se reduce: primero salda el CAPITAL de las
+    # cuotas vencidas (en orden, porque ya se deben) y lo que sobra es el abono
+    # real a cuotas futuras. El interés (y la mora) de cada vencida se cobra
+    # aparte, encima, jamás restado de lo dicho.
+    temp_capital = dinero_abono
+    for i, v in enumerate(vencidas):
+        capital_cuota = int(v["data"]["valor_cuota"])
+        if temp_capital < capital_cuota:
+            if i == 0:
                 raise ValueError(
-                    f"Abono insuficiente para {nombre} (Letra {letra_id}): no cubre la primera cuota vencida."
+                    f"Abono insuficiente para {nombre} (Letra {letra_id}): "
+                    f"no cubre el capital (${capital_cuota:,}) de la cuota "
+                    f"vencida #{v['data']['nro_cuota']}."
                 )
             raise ValueError(
                 f"Abono incompleto en letra {letra_id} para {nombre}. "
-                "El monto no alcanza para cubrir las cuotas vencidas parcialmente."
+                f"No alcanza para cubrir el capital de la cuota vencida #{v['data']['nro_cuota']}."
             )
+        temp_capital -= capital_cuota
 
-    remanente = 0
-    if temp > 0:
-        deuda = liquidaciones.get_current_debt(letra_id)
-        cap_vencidas = sum(int(v["data"]["valor_cuota"]) for v in vencidas[:pagables])
-        deuda_futura = deuda - cap_vencidas
-        remanente = min(temp, deuda_futura)
+    deuda = liquidaciones.get_current_debt(letra_id)
+    cap_vencidas = sum(int(v["data"]["valor_cuota"]) for v in vencidas)
+    capital_puro = min(temp_capital, deuda - cap_vencidas)
 
-    mensajes = [f"Vencida #{v['data']['nro_cuota']}" for v in vencidas[:pagables]]
-    if remanente > 0:
-        mensajes.append("Abono Capital")
+    cap_total_aplicado = capital_puro + cap_vencidas
+    mensajes: list[str] = []
+    if cap_total_aplicado > 0:
+        mensajes.append(f"Abono Capital: ${cap_total_aplicado:,}")
+    for v in vencidas:
+        interes = int(v["data"]["interes_mes"])
+        etiqueta = f"Cuota #{v['data']['nro_cuota']} vencida: se cobra su interés ${interes:,}"
+        if v["mora"] > 0:
+            etiqueta += f" + ${v['mora']:,} de mora"
+        mensajes.append(etiqueta)
     return {
         "tipo": "ABONO_CASCADA",
         "socio_data": socio_data,
         "letra_id": letra_id,
-        "vencidas": vencidas[:pagables],
-        "capital_puro": remanente,
+        "vencidas": vencidas,
+        "capital_puro": capital_puro,
         "mensajes": mensajes,
     }
 
@@ -198,16 +223,6 @@ def execute_pago_op(
             dict_recibo["valor_capital_consolidado"] += int(v["data"]["valor_cuota"])
             dict_recibo["interes_consolidado"] += int(v["data"]["interes_mes"])
             dict_recibo["mora_consolidada"] += v["mora"]
-            auxiliar.add(
-                fecha=fecha,
-                tipo="Pago Credito",
-                socio=nombre,
-                monto=v["monto_base"],
-                saldo=saldo_caja,
-                recibo=recibo_id,
-                cuota=nro,
-                id_credito=str(letra_id),
-            )
         if capital_puro > 0:
             cursor.execute(
                 """
@@ -220,16 +235,21 @@ def execute_pago_op(
             saldo_caja += capital_puro
             liquidaciones.recalculate_amortization(letra_id, capital_puro)
             dict_recibo["valor_capital_consolidado"] += capital_puro
+        # Un solo movimiento de caja "Abono Capital" con todo sumado (capital de
+        # vencidas + capital a futuro + interés de las vencidas); la mora no va a caja.
+        monto_abono_total = capital_puro + sum(int(v["monto_base"]) for v in vencidas)
+        if monto_abono_total > 0:
             auxiliar.add(
                 fecha=fecha,
                 tipo="Abono Capital",
                 socio=nombre,
-                monto=capital_puro,
+                monto=monto_abono_total,
                 saldo=saldo_caja,
                 recibo=recibo_id,
                 cuota=0,
                 id_credito=str(letra_id),
             )
+
         if vencidas:
             dict_recibo["nro_cuotas_pagadas_start"] = int(vencidas[0]["data"]["nro_cuota"])
             dict_recibo["nro_cuotas_pagadas_end"] = (

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from coop_core.utils.numeracion import fecha_de_recibo, numero_de_recibo
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse, Response
 
@@ -11,6 +12,14 @@ from coop_api.recibos.pdf_converter import PdfConversionError, xlsx_a_pdf
 from coop_api.recibos.repositorio import RecibosArchivosRepository
 
 router = APIRouter(prefix="/recibos", tags=["recibos"])
+
+
+def _nombre_archivo(db: DbDep, recibo_id: int, extension: str) -> str:
+    """`Recibo_<número del año>_<YYYYMMDD>.<ext>`, como los nombra la app de escritorio."""
+    numero = numero_de_recibo(db, recibo_id)
+    fecha = fecha_de_recibo(db, recibo_id)
+    sufijo = f"_{fecha.replace('-', '')}" if fecha else ""
+    return f"Recibo_{numero}{sufijo}.{extension}"
 
 
 @router.get("")
@@ -24,6 +33,15 @@ def listar_recibos(
     repo = RecibosArchivosRepository(db)
     items = repo.listar(desde=desde, hasta=hasta, limit=limit)
     return {"recibos": items}
+
+
+@router.get("/{recibo_id}/info", response_model=None)
+def info_recibo(recibo_id: int, db: DbDep, _auth: AuthDep) -> dict[str, object] | JSONResponse:
+    """Número que se muestra del recibo (arranca en 1 cada año fiscal) y su fecha."""
+    fecha = fecha_de_recibo(db, recibo_id)
+    if fecha is None:
+        return not_found("RECIBO_NO_ENCONTRADO", f"No existe el recibo {recibo_id}.")
+    return {"recibo_id": recibo_id, "numero": numero_de_recibo(db, recibo_id), "fecha": fecha}
 
 
 @router.get("/{recibo_id}/pdf", response_model=None)
@@ -54,7 +72,7 @@ def descargar_pdf(recibo_id: int, db: DbDep, _auth: AuthDep) -> Response | JSONR
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="Recibo_{recibo_id}.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="{_nombre_archivo(db, recibo_id, "pdf")}"'},
     )
 
 
@@ -67,5 +85,5 @@ def descargar_xlsx(recibo_id: int, db: DbDep, _auth: AuthDep) -> Response | JSON
     return Response(
         content=xlsx,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="Recibo_{recibo_id}.xlsx"'},
+        headers={"Content-Disposition": f'attachment; filename="{_nombre_archivo(db, recibo_id, "xlsx")}"'},
     )

@@ -286,6 +286,7 @@ def registrar_pagos(
                 "letra_id": item.letra_id,
                 "n_cuotas": item.n_cuotas,
                 "abono_capital": item.abono_capital,
+                "cobrar_mora": item.cobrar_mora,
             }
         )
 
@@ -370,6 +371,7 @@ def registrar_combinado(
                 "letra_id": pago_item.letra_id,
                 "n_cuotas": pago_item.n_cuotas,
                 "abono_capital": pago_item.abono_capital,
+                "cobrar_mora": pago_item.cobrar_mora,
             }
         )
 

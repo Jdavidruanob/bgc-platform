@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS liquidaciones (
     mora_aplicada INTEGER DEFAULT 0,
     notif_prev_enviada INTEGER DEFAULT 0,
     notif_venc_enviada INTEGER DEFAULT 0,
+    mora_exenta INTEGER DEFAULT 0,
     FOREIGN KEY (credito_letra) REFERENCES creditos(letra)
 );
 

@@ -44,6 +44,7 @@ class PagoService:
             letra_id: int = item["letra_id"]
             n_cuotas: int = item.get("n_cuotas", 0)
             abono_capital: int = item.get("abono_capital", 0)
+            cobrar_mora: bool = item.get("cobrar_mora", True)
             nombre_socio = f"{socio_data['nombres']} {socio_data['apellidos']}"
 
             if n_cuotas > 0 and abono_capital > 0:
@@ -70,11 +71,13 @@ class PagoService:
 
             if n_cuotas > 0:
                 ops_pendientes.append(
-                    prepare_cuotas(self._conn, socio_data, letra_id, n_cuotas, hoy, tasa_mora)
+                    prepare_cuotas(self._conn, socio_data, letra_id, n_cuotas, hoy, tasa_mora, cobrar_mora)
                 )
             else:
                 ops_pendientes.append(
-                    prepare_abono(self._liquidaciones, socio_data, letra_id, abono_capital, hoy, tasa_mora)
+                    prepare_abono(
+                        self._liquidaciones, socio_data, letra_id, abono_capital, hoy, tasa_mora, cobrar_mora
+                    )
                 )
 
         if not ops_pendientes:

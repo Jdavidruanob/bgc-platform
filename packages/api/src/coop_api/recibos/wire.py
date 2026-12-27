@@ -16,6 +16,7 @@ from typing import Any
 
 from coop_core.db.connection import DbConnection
 from coop_core.repositories.creditos_repo import CreditosRepository
+from coop_core.utils.numeracion import numero_de_recibo
 
 from coop_api.recibos import generador
 from coop_api.recibos.generador import (
@@ -112,6 +113,7 @@ def guardar_recibo_salario(
         valor=monto,
         fecha=_a_date(fecha),
         mes=mes,
+        numero=numero_de_recibo(db, recibo_id),
     )
     xlsx = generador.generar_xlsx_salario(datos)
     _persistir(db, recibo_id, "salario", xlsx)
@@ -124,6 +126,7 @@ def guardar_recibo_aporte(
 ) -> None:
     datos = DatosRecibo(
         recibo_id=int(resultado["recibo_id"]),
+        numero=numero_de_recibo(db, int(resultado["recibo_id"])),
         fecha=_a_date(resultado["fecha"]),
         recibi_de=_socio(recibi_de),
         aportes=[_aporte(a) for a in resultado["aportes"]],
@@ -140,6 +143,7 @@ def guardar_recibo_retiro(
 ) -> None:
     datos = DatosRecibo(
         recibo_id=int(resultado["recibo_id"]),
+        numero=numero_de_recibo(db, int(resultado["recibo_id"])),
         fecha=_a_date(resultado["fecha"]),
         recibi_de=_socio(socio),
         socio_retiro=_socio(socio),
@@ -156,6 +160,7 @@ def guardar_recibo_devolucion_total(
 ) -> None:
     datos = DatosRecibo(
         recibo_id=int(resultado["recibo_id"]),
+        numero=numero_de_recibo(db, int(resultado["recibo_id"])),
         fecha=_a_date(resultado["fecha"]),
         recibi_de=_socio(socio),
         socio_retiro=_socio(socio),
@@ -173,6 +178,7 @@ def guardar_recibo_pago(
     pagos = [_pago(p, _total_cuotas(db, int(p["letra_id"]))) for p in resultado["pagos"]]
     datos = DatosRecibo(
         recibo_id=int(resultado["recibo_id"]),
+        numero=numero_de_recibo(db, int(resultado["recibo_id"])),
         fecha=_a_date(resultado["fecha"]),
         recibi_de=_socio(recibi_de),
         pagos=pagos,
@@ -190,6 +196,7 @@ def guardar_recibo_combinado(
     pagos = [_pago(p, _total_cuotas(db, int(p["letra_id"]))) for p in resultado["pagos"]]
     datos = DatosRecibo(
         recibo_id=int(resultado["recibo_id"]),
+        numero=numero_de_recibo(db, int(resultado["recibo_id"])),
         fecha=_a_date(resultado["fecha"]),
         recibi_de=_socio(recibi_de),
         aportes=[_aporte(a) for a in resultado["aportes"]],

@@ -30,6 +30,29 @@ class SociosRepository:
         cols = [d[0] for d in cursor.description]
         return [dict(zip(cols, r, strict=False)) for r in cursor.fetchall()]
 
+    def find_familia_nombre(self, socio_id: int) -> str | None:
+        cursor = self._conn.cursor()
+        cursor.execute(
+            "SELECT f.nombre FROM socios s JOIN familias f ON f.id = s.familia_id WHERE s.id = %s",
+            (socio_id,),
+        )
+        row = cursor.fetchone()
+        return str(row[0]) if row else None
+
+    def find_familias(self) -> list[dict[str, Any]]:
+        """Familias con sus miembros activos (una fila por miembro). Las familias
+        sin miembros activos no aparecen."""
+        cursor = self._conn.cursor()
+        cursor.execute("""
+            SELECT f.id AS familia_id, f.nombre AS familia, s.id, s.nombres, s.apellidos, s.saldo
+            FROM familias f
+            JOIN socios s ON s.familia_id = f.id
+            WHERE COALESCE(s.activo, 1) = 1
+            ORDER BY lower(f.nombre), f.id, s.id
+        """)
+        cols = [d[0] for d in cursor.description]
+        return [dict(zip(cols, r, strict=False)) for r in cursor.fetchall()]
+
     def find_all(self) -> list[dict[str, Any]]:
         cursor = self._conn.cursor()
         cursor.execute("""

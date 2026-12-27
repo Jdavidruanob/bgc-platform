@@ -13,6 +13,7 @@ from coop_api.routers import (
     caja,
     config,
     creditos,
+    familias,
     health,
     notificaciones,
     operaciones,
@@ -48,6 +49,7 @@ app = FastAPI(title="coop-api", version="0.1.0", lifespan=lifespan)
 
 app.include_router(health.router)
 app.include_router(socios.router)
+app.include_router(familias.router)
 app.include_router(caja.router)
 app.include_router(creditos.router)
 app.include_router(operaciones.router)

@@ -33,6 +33,9 @@ class PagoReqItem(BaseModel):
     letra_id: int
     n_cuotas: Annotated[int, Field(ge=0)] = 0
     abono_capital: Annotated[int, Field(ge=0)] = 0
+    # False = "sin mora": no se cobra mora a las cuotas de este pago. Por defecto
+    # se cobra, como en la app de escritorio.
+    cobrar_mora: bool = True
 
 
 class PagosRequest(BaseModel):
@@ -91,6 +94,18 @@ class MiembroFamilia(BaseModel):
 class FamiliaResponse(BaseModel):
     socio_id: int
     miembros: list[MiembroFamilia]
+    # Nombre de la familia (None si el socio no tiene familia asignada).
+    nombre: str | None = None
+
+
+class FamiliaResumen(BaseModel):
+    id: int
+    nombre: str
+    miembros: list[MiembroFamilia]
+
+
+class FamiliasResponse(BaseModel):
+    familias: list[FamiliaResumen]
 
 
 class SocioDetalle(BaseModel):

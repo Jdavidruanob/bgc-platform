@@ -66,6 +66,13 @@ class DatosRecibo:
     num_aportes_cobrables: int | None = None
     monto_retiro: int | None = None
     socio_retiro: SocioBasico | None = None
+    # Número del año que se imprime (ver `coop_core.utils.numeracion`); si no se
+    # da, se imprime el id.
+    numero: int | None = None
+
+    @property
+    def numero_visible(self) -> int:
+        return self.numero if self.numero is not None else self.recibo_id
 
 
 @dataclass(frozen=True)
@@ -151,7 +158,7 @@ def generar_xlsx_aporte(datos: DatosRecibo) -> bytes:
 
     wb = _abrir_plantilla(f"recibo_template_aporte/recibo_template_aporte{n}.xlsx")
     ws = wb.active
-    _cabecera_estandar(ws, datos.recibo_id, datos.fecha, datos.recibi_de)
+    _cabecera_estandar(ws, datos.numero_visible, datos.fecha, datos.recibi_de)
 
     total = 0
     for i, aporte in enumerate(aportes):
@@ -185,7 +192,7 @@ def generar_xlsx_pago(datos: DatosRecibo) -> bytes:
 
     wb = _abrir_plantilla(f"recibo_template_pago/recibo_template_pago{n}.xlsx")
     ws = wb.active
-    _cabecera_estandar(ws, datos.recibo_id, datos.fecha, datos.recibi_de)
+    _cabecera_estandar(ws, datos.numero_visible, datos.fecha, datos.recibi_de)
 
     total_capital_interes = 0
     total_mora = 0
@@ -223,7 +230,7 @@ def generar_xlsx_retiro(datos: DatosRecibo) -> bytes:
     ws = wb.active
     socio = datos.socio_retiro
 
-    ws["B6"] = datos.recibo_id
+    ws["B6"] = datos.numero_visible
     ws["F6"] = format_miles_colombian_int(datos.monto_retiro)
     ws["F8"] = datos.fecha.strftime("%d/%m/%Y")
     ws["C14"] = f"DEVOLUCION PARCIAL DE APORTES DE {socio.nombres.upper()}"
@@ -248,7 +255,7 @@ def generar_xlsx_devolucion_total(datos: DatosRecibo) -> bytes:
     ws = wb.active
     socio = datos.socio_retiro
 
-    ws["B5"] = datos.recibo_id
+    ws["B5"] = datos.numero_visible
     ws["F5"] = format_miles_colombian_int(datos.monto_retiro)
     ws["B7"] = datos.fecha.strftime("%d/%m/%Y")
     ws["B9"] = f"{socio.nombres} {socio.apellidos}".upper()
@@ -269,7 +276,7 @@ def generar_xlsx_combinado(datos: DatosRecibo) -> bytes:
 
     wb = _abrir_plantilla(f"recibo_template_combinado/recibo_template_combinado{x}_{y}.xlsx")
     ws = wb.active
-    _cabecera_estandar(ws, datos.recibo_id, datos.fecha, datos.recibi_de)
+    _cabecera_estandar(ws, datos.numero_visible, datos.fecha, datos.recibi_de)
 
     # Sección aportes
     total_aportes = 0
@@ -418,6 +425,11 @@ class DatosSalario:
     valor: int
     fecha: date
     mes: str  # en palabra, p.ej. "Junio"
+    numero: int | None = None
+
+    @property
+    def numero_visible(self) -> int:
+        return self.numero if self.numero is not None else self.recibo_id
 
 
 def generar_xlsx_salario(datos: DatosSalario) -> bytes:
@@ -427,7 +439,7 @@ def generar_xlsx_salario(datos: DatosSalario) -> bytes:
     wb = _abrir_plantilla("recibo_template_salario.xlsx")
     ws = wb.active
     _forzar_horizontal(ws)
-    ws["B4"] = datos.recibo_id
+    ws["B4"] = datos.numero_visible
     ws["G4"] = format_miles_colombian_int(datos.valor)
     ws["D6"] = datos.fecha.strftime("%d/%m/%Y")
     ws["C12"] = datos.mes

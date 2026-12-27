@@ -122,4 +122,6 @@ def get_familia(socio_id: int, db: DbDep, _auth: AuthDep) -> FamiliaResponse | J
         )
         for m in miembros_raw
     ]
-    return FamiliaResponse(socio_id=socio_id, miembros=miembros)
+    return FamiliaResponse(
+        socio_id=socio_id, miembros=miembros, nombre=socios_repo.find_familia_nombre(socio_id)
+    )
