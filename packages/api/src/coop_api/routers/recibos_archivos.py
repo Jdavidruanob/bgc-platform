@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from coop_core.utils.numeracion import fecha_de_recibo, numero_de_recibo
+from coop_contracts.respuestas import VistaEliminarRecibo
+from coop_core.repositories.config_repo import ConfigRepository
+from coop_core.services.reversion_service import ReversionService
+from coop_core.utils.numeracion import fecha_de_recibo, id_de_recibo, numero_de_recibo
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse, Response
 
@@ -42,6 +45,24 @@ def info_recibo(recibo_id: int, db: DbDep, _auth: AuthDep) -> dict[str, object] 
     if fecha is None:
         return not_found("RECIBO_NO_ENCONTRADO", f"No existe el recibo {recibo_id}.")
     return {"recibo_id": recibo_id, "numero": numero_de_recibo(db, recibo_id), "fecha": fecha}
+
+
+@router.get("/numero/{numero}/eliminacion", response_model=None)
+def vista_eliminar_recibo(numero: int, db: DbDep, _auth: AuthDep) -> VistaEliminarRecibo | JSONResponse:
+    """Qué pasaría al eliminar el recibo `numero` del año en curso. No modifica nada."""
+    recibo_id = id_de_recibo(db, numero)
+    info = ReversionService(db, ConfigRepository(db)).analizar(recibo_id) if recibo_id else None
+    if recibo_id is None or info is None:
+        return not_found("RECIBO_NO_ENCONTRADO", f"No existe el recibo {numero} en el año contable actual.")
+    return VistaEliminarRecibo(
+        numero=info["numero"],
+        fecha=fecha_de_recibo(db, recibo_id) or "",
+        lineas=info["lineas"],
+        caja_delta=info["caja_delta"],
+        bloqueos=info["bloqueos"],
+        avisados=info["avisados"],
+        huella=info["huella"],
+    )
 
 
 @router.get("/{recibo_id}/pdf", response_model=None)

@@ -62,6 +62,12 @@ class SalarioRequest(BaseModel):
     monto: Annotated[int, Field(gt=0)]
 
 
+class EliminarReciboRequest(BaseModel):
+    numero: Annotated[int, Field(gt=0)] = Field(..., description="Número del recibo en el año en curso")
+    # La que devolvió la vista previa: garantiza que se borra lo que se confirmó.
+    huella: str
+
+
 # ── Respuestas de consulta ────────────────────────────────────────────────────
 
 
@@ -273,6 +279,26 @@ class SalarioResponse(BaseModel):
     fecha: str
     mes: str
     monto: int
+    saldo_caja_nuevo: int
+
+
+class VistaEliminarRecibo(BaseModel):
+    """Qué se desharía al eliminar un recibo. Con `bloqueos` no se puede."""
+
+    numero: int
+    fecha: str
+    lineas: list[str]
+    caja_delta: int
+    bloqueos: list[str]
+    # Socios a los que ya se les envió el recibo por WhatsApp.
+    avisados: list[str]
+    huella: str
+
+
+class EliminarReciboResponse(BaseModel):
+    recibo_id: int
+    numero: int
+    caja_delta: int
     saldo_caja_nuevo: int
 
 

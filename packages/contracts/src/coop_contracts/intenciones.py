@@ -143,6 +143,12 @@ class IntPedirExcel(BaseModel):
     intencion: Literal["pedir_excel"]
 
 
+class IntEliminarRecibo(BaseModel):
+    intencion: Literal["eliminar_recibo"]
+    # Número del recibo. Null = el último recibo hecho en la conversación.
+    numero: Annotated[int, Field(gt=0)] | None = None
+
+
 class IntPagoSalario(BaseModel):
     intencion: Literal["pago_salario"]
     # Mes que se paga (en palabra). Null = el mes actual.
@@ -197,6 +203,7 @@ Intencion = (
     | IntListarFamilias
     | IntLiquidacionLetra
     | IntPagoSalario
+    | IntEliminarRecibo
     | IntPedirExcel
     | IntAyuda
     | IntDesconocida

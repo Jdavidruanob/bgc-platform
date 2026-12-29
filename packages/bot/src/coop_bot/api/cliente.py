@@ -22,6 +22,8 @@ from coop_contracts.respuestas import (
     DevolucionTotalRequest,
     DevolucionTotalResponse,
     DocumentoNotificacionRequest,
+    EliminarReciboRequest,
+    EliminarReciboResponse,
     EntregasAvisadasRequest,
     EntregasPorAvisarResponse,
     FamiliaResponse,
@@ -37,6 +39,7 @@ from coop_contracts.respuestas import (
     SalarioResponse,
     SocioDetalle,
     SociosSearchResponse,
+    VistaEliminarRecibo,
 )
 from pydantic import BaseModel
 
@@ -222,6 +225,17 @@ class ApiClient:
 
     async def pagar_salario(self, body: SalarioRequest, idempotency_key: str) -> SalarioResponse:
         return await self._post("/operaciones/salario", body, idempotency_key, SalarioResponse)
+
+    async def vista_eliminar_recibo(self, numero: int) -> VistaEliminarRecibo:
+        """Qué se desharía al eliminar ese recibo del año en curso (no modifica nada)."""
+        return await self._get(f"/recibos/numero/{numero}/eliminacion", {}, VistaEliminarRecibo)
+
+    async def eliminar_recibo(
+        self, body: EliminarReciboRequest, idempotency_key: str
+    ) -> EliminarReciboResponse:
+        return await self._post(
+            "/operaciones/eliminaciones-recibo", body, idempotency_key, EliminarReciboResponse
+        )
 
     # ── Test utilities ───────────────────────────────────────────────────────
 

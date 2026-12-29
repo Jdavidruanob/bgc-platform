@@ -29,6 +29,7 @@ from coop_contracts.intenciones import (
     IntCrearCredito,
     IntDesconocida,
     IntDevolucionTotal,
+    IntEliminarRecibo,
     Intencion,
     IntIncompleta,
     IntLiquidacionLetra,
@@ -49,12 +50,14 @@ from coop_contracts.respuestas import (
     CrearCreditoRequest,
     CreditoResumen,
     DevolucionTotalRequest,
+    EliminarReciboRequest,
     FamiliaResumen,
     PagoReqItem,
     PagosRequest,
     RetirosRequest,
     SalarioRequest,
     SocioSearchItem,
+    VistaEliminarRecibo,
 )
 
 from coop_bot.api.cliente import ApiClient, ApiError
@@ -133,6 +136,8 @@ class SesionDialogo:
     plan: PlanRecibo | None = None
     # Pago de salario pendiente de confirmar (mes + monto sugerido).
     salario_pendiente: SalarioPendiente | None = None
+    # Eliminación de recibo pendiente de confirmar.
+    eliminacion_pendiente: VistaEliminarRecibo | None = None
     # Último documento entregado en la conversación (para "mándamelo en
     # excel"). No se limpia en _reset_operacion: sobrevive a la operación.
     ultimo_documento: DocumentoReciente | None = None
@@ -229,6 +234,10 @@ class MaquinaEstados:
             self.sesion.texto_acumulado = None
             self.sesion.intencion = intencion
             return await self._preparar_salario(intencion)
+        if isinstance(intencion, IntEliminarRecibo):
+            self.sesion.texto_acumulado = None
+            self.sesion.intencion = intencion
+            return await self._preparar_eliminacion(intencion)
         if isinstance(intencion, IntPedirExcel):
             self.sesion.texto_acumulado = None
             return await self._enviar_ultimo_excel()
@@ -271,6 +280,9 @@ class MaquinaEstados:
     async def recibir_confirmacion(self, texto: str) -> RespuestaDialogo:
         if _es_negacion(texto):
             return self._cancelar("Operación cancelada. No se guardó nada.")
+
+        if self.sesion.eliminacion_pendiente is not None:
+            return await self._confirmar_eliminacion(self.sesion.eliminacion_pendiente, texto)
 
         # Salario: además de sí/no, se acepta un monto nuevo ("1.500.000").
         if self.sesion.salario_pendiente is not None:
@@ -987,6 +999,60 @@ class MaquinaEstados:
         self.sesion.ultimo_documento = DocumentoReciente(tipo="recibo", id=resp.recibo_id)
         return texto, pdf_bytes, nombre_pdf
 
+    # ── Eliminar recibo ──────────────────────────────────────────────────────
+
+    async def _preparar_eliminacion(self, intencion: IntEliminarRecibo) -> RespuestaDialogo:
+        """Muestra qué se va a deshacer y pide confirmación. No borra nada."""
+        numero = intencion.numero
+        doc = self.sesion.ultimo_documento
+        if numero is None and doc is not None and doc.tipo == "recibo":
+            # Sin fecha, el API no respondió y el número sería el id: mejor preguntar.
+            numero_doc, fecha_doc = await self.cliente.info_recibo(doc.id)
+            numero = numero_doc if fecha_doc is not None else None
+        if numero is None:
+            self.sesion.intencion = None
+            self.sesion.texto_acumulado = "Elimina el recibo número"
+            return self._quedarse_en_espera("¿Qué número de recibo quieres eliminar?")
+
+        try:
+            vista = await self.cliente.vista_eliminar_recibo(numero)
+        except ApiError as exc:
+            return self._cancelar(exc.mensaje)
+        if vista.bloqueos:
+            motivos = "\n".join(f"• {b}" for b in vista.bloqueos)
+            return self._cancelar(f"No puedo eliminar el recibo {vista.numero}:\n{motivos}")
+
+        self.sesion.eliminacion_pendiente = vista
+        self.sesion.estado = EstadoDialogo.ESPERANDO_CONFIRMACION
+        return RespuestaDialogo(texto=_resumen_eliminacion(vista), requiere_timeout=True)
+
+    async def _confirmar_eliminacion(self, vista: VistaEliminarRecibo, texto: str) -> RespuestaDialogo:
+        if not es_afirmacion(texto, extra=_AFIRMA_ELIMINAR):
+            return RespuestaDialogo(
+                texto=f"No entendí. ¿Elimino el recibo {vista.numero}? Responde «sí» o «no».",
+                requiere_timeout=True,
+            )
+        self.sesion.estado = EstadoDialogo.EJECUTANDO
+        if self.sesion.idempotency_key is None:
+            self.sesion.idempotency_key = str(uuid4())
+        try:
+            resp = await self.cliente.eliminar_recibo(
+                EliminarReciboRequest(numero=vista.numero, huella=vista.huella), self.sesion.idempotency_key
+            )
+        except ApiError as exc:
+            return self._cancelar(exc.mensaje)
+
+        doc = self.sesion.ultimo_documento
+        if doc is not None and doc.tipo == "recibo" and doc.id == resp.recibo_id:
+            self.sesion.ultimo_documento = None
+        mensaje = (
+            f"Listo, eliminé el recibo {resp.numero} y deshice sus movimientos.\n"
+            f"Saldo en caja: {formatear_monto(resp.saldo_caja_nuevo)}"
+        )
+        if vista.avisados:
+            mensaje += f"\n\n⚠️ Recuerda avisarle a {', '.join(vista.avisados)}: ya tenía ese recibo."
+        return self._cancelar(mensaje)
+
     # ── Helpers de estado ─────────────────────────────────────────────────────
 
     def _quedarse_en_espera(self, texto: str) -> RespuestaDialogo:
@@ -1008,6 +1074,7 @@ class MaquinaEstados:
         self.sesion.texto_acumulado = None
         self.sesion.plan = None
         self.sesion.salario_pendiente = None
+        self.sesion.eliminacion_pendiente = None
         self.sesion.wpp_pendiente = None
 
 
@@ -1091,6 +1158,23 @@ _MESES_ES = [
     "noviembre",
     "diciembre",
 ]
+
+
+# Solo valen como «sí» cuando se preguntó si se elimina un recibo.
+_AFIRMA_ELIMINAR = frozenset({"borralo", "borrelo", "eliminalo", "eliminelo"})
+
+
+def _resumen_eliminacion(vista: VistaEliminarRecibo) -> str:
+    lineas = [f"🗑️ Voy a eliminar el recibo {vista.numero} del {vista.fecha}:", ""]
+    lineas += [f"• {linea}" for linea in vista.lineas]
+    if vista.caja_delta:
+        verbo = "Salen" if vista.caja_delta < 0 else "Vuelven"
+        preposicion = "de" if vista.caja_delta < 0 else "a"
+        lineas += ["", f"{verbo} {formatear_monto(abs(vista.caja_delta))} {preposicion} la caja."]
+    if vista.avisados:
+        lineas += ["", f"⚠️ Este recibo ya se le envió por WhatsApp a {', '.join(vista.avisados)}."]
+    lineas += ["", "Esto no se puede deshacer. ¿Lo elimino? (sí / no)"]
+    return "\n".join(lineas)
 
 
 def _mes_actual() -> str:

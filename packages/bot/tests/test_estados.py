@@ -12,6 +12,7 @@ from coop_contracts.intenciones import (
     IntCrearCredito,
     IntDesconocida,
     IntDevolucionTotal,
+    IntEliminarRecibo,
     IntIncompleta,
     IntLiquidacionLetra,
     IntListarFamilias,
@@ -602,3 +603,62 @@ async def test_listar_familias(api_client: ApiClient) -> None:
     respuesta = await maquina.procesar_intencion(IntListarFamilias(intencion="listar_familias"))
     assert maquina.sesion.estado == EstadoDialogo.ESPERANDO_MENSAJE
     assert "Familias" in respuesta.texto
+
+
+# ── Eliminar recibo ───────────────────────────────────────────────────────────
+
+
+async def test_eliminar_recibo_muestra_lo_que_deshace_y_confirma(api_client: ApiClient) -> None:
+    maquina = _maquina(api_client)
+    respuesta = await maquina.procesar_intencion(IntEliminarRecibo(intencion="eliminar_recibo", numero=27))
+    assert maquina.sesion.estado == EstadoDialogo.ESPERANDO_CONFIRMACION
+    assert respuesta.requiere_timeout
+    assert "recibo 27" in respuesta.texto
+    assert "Salen $80.000 de la caja" in respuesta.texto
+    assert "ya se le envió por WhatsApp" in respuesta.texto
+
+    dudosa = await maquina.recibir_confirmacion("sí, pero el 28")
+    assert "¿Elimino el recibo 27?" in dudosa.texto
+    assert maquina.sesion.estado == EstadoDialogo.ESPERANDO_CONFIRMACION
+
+    respuesta = await maquina.recibir_confirmacion("Sí, bórralo")
+    assert "eliminé el recibo 27" in respuesta.texto
+    assert "avisarle a Pedro" in respuesta.texto
+    assert maquina.sesion.estado == EstadoDialogo.ESPERANDO_MENSAJE
+    assert maquina.sesion.eliminacion_pendiente is None
+
+
+async def test_eliminar_recibo_se_puede_cancelar(api_client: ApiClient) -> None:
+    maquina = _maquina(api_client)
+    antes = (await api_client.get_caja()).saldo_en_caja
+    await maquina.procesar_intencion(IntEliminarRecibo(intencion="eliminar_recibo", numero=27))
+    respuesta = await maquina.recibir_confirmacion("no")
+    assert "cancelada" in respuesta.texto
+    assert maquina.sesion.eliminacion_pendiente is None
+    assert (await api_client.get_caja()).saldo_en_caja == antes
+
+
+async def test_eliminar_recibo_bloqueado_o_inexistente(api_client: ApiClient) -> None:
+    maquina = _maquina(api_client)
+    bloqueado = await maquina.procesar_intencion(IntEliminarRecibo(intencion="eliminar_recibo", numero=28))
+    assert "abono a capital" in bloqueado.texto
+    assert maquina.sesion.estado == EstadoDialogo.ESPERANDO_MENSAJE
+    no_existe = await maquina.procesar_intencion(IntEliminarRecibo(intencion="eliminar_recibo", numero=999))
+    assert "No existe el recibo 999" in no_existe.texto
+
+
+async def test_eliminar_recibo_sin_numero_pregunta_cual(api_client: ApiClient) -> None:
+    maquina = _maquina(api_client)
+    respuesta = await maquina.procesar_intencion(IntEliminarRecibo(intencion="eliminar_recibo"))
+    assert "Qué número" in respuesta.texto
+    assert maquina.sesion.texto_acumulado == "Elimina el recibo número"
+    assert maquina.sesion.estado == EstadoDialogo.ESPERANDO_MENSAJE
+
+
+async def test_borralo_no_confirma_otras_operaciones(api_client: ApiClient) -> None:
+    maquina = _maquina(api_client)
+    await maquina.procesar_intencion(
+        IntRegRetiro(intencion="registrar_retiro", socio="Carmenza Suárez", monto=1000)
+    )
+    respuesta = await maquina.recibir_confirmacion("bórralo")
+    assert "No entendí" in respuesta.texto

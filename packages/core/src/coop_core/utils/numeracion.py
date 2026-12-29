@@ -54,3 +54,19 @@ def fecha_de_recibo(conn: DbConnection, recibo_id: int) -> str | None:
     cursor.execute(f"SELECT {_FECHA_RECIBO_SQL} FROM recibos r WHERE r.id = %s", (recibo_id,))
     fila = cursor.fetchone()
     return str(fila[0])[:10] if fila and fila[0] else None
+
+
+def id_de_recibo(conn: DbConnection, numero: int, hoy: date | None = None) -> int | None:
+    """Id del recibo que hoy se muestra con ese número, solo del año fiscal en curso.
+
+    Inverso de `numero_de_recibo`. Los recibos de años anteriores devuelven None
+    a propósito: su número se repite cada año y se prestaría a confusión.
+    """
+    hoy = hoy or get_hoy()
+    if numero <= 0:
+        return None
+    recibo_id = base_recibos(conn, hoy) + numero
+    fecha = fecha_de_recibo(conn, recibo_id)
+    if fecha is None or fecha < f"{anio_fiscal(hoy) - 1}-12-01":
+        return None
+    return recibo_id

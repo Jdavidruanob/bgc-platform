@@ -55,9 +55,12 @@ def es_negacion(texto: str) -> bool:
     return palabras[0] in _NEGATIVAS or any(p in _NEGATIVAS for p in palabras)
 
 
-def es_afirmacion(texto: str) -> bool:
+def es_afirmacion(texto: str, extra: frozenset[str] = frozenset()) -> bool:
     """True solo si es claramente un sí: sin negaciones, corto y sin datos nuevos
-    (un número o un nombre distinto es una corrección, no una confirmación)."""
+    (un número o un nombre distinto es una corrección, no una confirmación).
+
+    `extra`: palabras que también afirman en el contexto de la pregunta (p. ej.
+    «bórralo» cuando se preguntó si se elimina un recibo)."""
     palabras = _palabras(texto)
     if not palabras or len(palabras) > _MAX_PALABRAS_RESPUESTA:
         return False
@@ -66,11 +69,13 @@ def es_afirmacion(texto: str) -> bool:
     if any(any(c.isdigit() for c in p) for p in palabras):
         return False
     normal = " ".join(palabras)
-    hay_afirmacion = any(p in _AFIRMATIVAS for p in palabras) or any(f in normal for f in _FRASES_AFIRMATIVAS)
+    hay_afirmacion = any(p in _AFIRMATIVAS or p in extra for p in palabras) or any(
+        f in normal for f in _FRASES_AFIRMATIVAS
+    )
     if not hay_afirmacion:
         return False
     # Todo lo demás debe ser relleno cortés: «sí, cámbiale el nombre» no es un sí.
-    resto = [p for p in palabras if p not in _AFIRMATIVAS and p not in _RELLENO]
+    resto = [p for p in palabras if p not in _AFIRMATIVAS and p not in _RELLENO and p not in extra]
     return not resto
 
 

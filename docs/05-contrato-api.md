@@ -371,6 +371,22 @@ Registra aportes y pagos en un solo recibo.
 
 ---
 
+### `GET /recibos/numero/{numero}/eliminacion`
+
+Qué se desharía al eliminar ese recibo. No modifica nada. `numero` es el del año contable en curso; los de años anteriores responden 404 `RECIBO_NO_ENCONTRADO`.
+
+**Response 200:** `numero`, `fecha`, `lineas`, `caja_delta`, `bloqueos` (si trae alguno, no se puede eliminar), `avisados` (socios que ya lo recibieron por WhatsApp) y `huella`.
+
+### `POST /operaciones/eliminaciones-recibo`
+
+Elimina el recibo y deshace sus movimientos en una sola transacción. Requiere `Idempotency-Key`.
+
+**Body:** `{"numero": 27, "huella": "<la de la vista previa>"}`. Si el recibo cambió desde la vista previa, responde 422 y no borra nada.
+
+No elimina recibos con abono a capital, ni pagos de cuota con un abono a capital posterior en la misma letra (ver R-13 en `09-riesgos.md`).
+
+---
+
 ## Errores de negocio documentados (código → mensaje)
 
 | Código | Mensaje español | Origen |

@@ -24,6 +24,7 @@
 | `registrar_pago` | `PagoService.register` | Sí | Recibo PDF |
 | `registrar_combinado` | `CombinadoService.register` | Sí | Recibo PDF |
 | `crear_credito` | `CreditoService.create` | Sí | Liquidación PDF |
+| `eliminar_recibo` | `ReversionService.eliminar` | Sí | — |
 | `consultar_socio` | `SociosRepository.find_by_id` | No | — |
 | `consultar_cuotas` | `LiquidacionesRepository.find_pending` | No | — |
 | `consultar_caja` | `CajaService.get_saldo_caja` | No | — |

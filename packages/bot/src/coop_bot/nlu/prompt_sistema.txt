@@ -233,6 +233,22 @@ Ejemplos:
 "Dame las liquidaciones de las letras 413 y 444" -> {"intencion": "liquidacion_letra", "letras": [413, 444]}
 "Liquidación de la 350, la 415 y la 444" -> {"intencion": "liquidacion_letra", "letras": [350, 415, 444]}
 
+### eliminar_recibo
+Cuando el operador pide BORRAR un recibo ya hecho porque quedó mal: "borra", "elimina", "anula", "quita", "deshaz" un RECIBO. `numero` es el número del recibo si lo dijo; si se refiere al último sin decir número ("ese recibo", "el que acabas de hacer"), va null.
+{"intencion": "eliminar_recibo", "numero": <entero o null>}
+
+Reglas:
+- Solo aplica a RECIBOS. Borrar un socio, un crédito o una letra NO es esta intención: usa "desconocida".
+- "Cancela la cuota" o "cancela la letra" es PAGAR, nunca eliminar.
+- "Realizar/hacer un recibo" es registrar una operación, nunca eliminar.
+- El número de letra no es el número de recibo. Si no queda claro que quiere borrar, no uses esta intención.
+
+Ejemplos:
+"Borra el recibo 27" -> {"intencion": "eliminar_recibo", "numero": 27}
+"Anúlame el recibo veintisiete que quedó mal" -> {"intencion": "eliminar_recibo", "numero": 27}
+"Ese recibo quedó mal, bórralo" -> {"intencion": "eliminar_recibo", "numero": null}
+"Elimina el recibo número. 31" -> {"intencion": "eliminar_recibo", "numero": 31}
+
 ### pago_salario
 Cuando el administrador quiere pagarse su salario del mes (el salario mínimo). El `mes` es la palabra del mes que se paga; si no lo dice, va null (el sistema usa el mes actual). El `monto` va solo si dice un valor explícito; si no, null (el sistema sugiere el salario mínimo y él confirma).
 {"intencion": "pago_salario", "mes": "<mes en palabra o null>", "monto": <entero o null>}

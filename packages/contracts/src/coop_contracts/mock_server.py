@@ -37,6 +37,8 @@ from coop_contracts.respuestas import (
     DevolucionTotalRequest,
     DevolucionTotalResponse,
     DocumentoNotificacionRequest,
+    EliminarReciboRequest,
+    EliminarReciboResponse,
     EntregaPorAvisar,
     EntregasAvisadasRequest,
     EntregasPorAvisarResponse,
@@ -62,6 +64,7 @@ from coop_contracts.respuestas import (
     SocioRef,
     SocioSearchItem,
     SociosSearchResponse,
+    VistaEliminarRecibo,
 )
 
 app = FastAPI(title="coop-api (mock)", version="0.1.0")
@@ -327,6 +330,47 @@ def get_recibo_xlsx(recibo_id: int, _auth: AuthDep = None) -> Response:
     return Response(
         content=contenido,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+def _recibo_no_encontrado(numero: int) -> JSONResponse:
+    return _error("RECIBO_NO_ENCONTRADO", f"No existe el recibo {numero} en el año contable actual.", 404)
+
+
+# Recibos fijos: el 27 se puede eliminar, el 28 trae un abono a capital y no.
+_RECIBO_ELIMINABLE = 27
+_RECIBO_BLOQUEADO = 28
+
+
+@app.get("/recibos/numero/{numero}/eliminacion", response_model=None)
+def get_vista_eliminar_recibo(numero: int, _auth: AuthDep = None) -> VistaEliminarRecibo | JSONResponse:
+    if numero not in (_RECIBO_ELIMINABLE, _RECIBO_BLOQUEADO) or numero in _state.get("eliminados", []):
+        return _recibo_no_encontrado(numero)
+    bloqueado = numero == _RECIBO_BLOQUEADO
+    return VistaEliminarRecibo(
+        numero=numero,
+        fecha=_today(),
+        lineas=["Aporte de Pedro Antonio Gómez Ruiz: se le restan $80.000"],
+        caja_delta=-80000,
+        bloqueos=["El recibo incluye un abono a capital."] if bloqueado else [],
+        avisados=["Pedro Antonio Gómez Ruiz"],
+        huella=f"huella-{numero}",
+    )
+
+
+@app.post("/operaciones/eliminaciones-recibo", response_model=None)
+def eliminar_recibo(
+    body: EliminarReciboRequest, _auth: AuthDep = None, idem_key: IdempDep = None
+) -> EliminarReciboResponse | JSONResponse:
+    if body.numero != _RECIBO_ELIMINABLE or body.numero in _state.get("eliminados", []):
+        return _recibo_no_encontrado(body.numero)
+    _state.setdefault("eliminados", []).append(body.numero)
+    _state["caja"]["saldo_en_caja"] -= 80000
+    return EliminarReciboResponse(
+        recibo_id=body.numero,
+        numero=body.numero,
+        caja_delta=-80000,
+        saldo_caja_nuevo=_state["caja"]["saldo_en_caja"],
     )
 
 

@@ -18,6 +18,8 @@ _AYUDA_GENERAL = (
     "   Ej: «Un crédito para Pedro de un millón a 12 cuotas»\n"
     "• *Sin mora*: agrégalo al pago y no se cobra mora.\n"
     "   Ej: «María paga 2 cuotas de la letra 450 sin mora»\n"
+    "• *Borrar un recibo* que quedó mal (del año actual).\n"
+    "   Ej: «Borra el recibo 27»\n"
     "• *Consultas*: el saldo de un socio, las cuotas de un crédito, "
     "cuánto hay en caja, o una familia («la familia Toro Luna»).\n\n"
     "Puedes escribirme o mandarme una nota de voz. "
@@ -41,7 +43,10 @@ _AYUDA_RECIBO = (
     "• «María paga 2 cuotas de la letra 450»\n"
     "• «Pedro aporta 50 mil y paga una cuota de la 320»\n\n"
     "El primer socio que menciones es de quien recibo el dinero. "
-    "Yo armo el recibo y te lo mando en PDF."
+    "Yo armo el recibo y te lo mando en PDF.\n\n"
+    "Si quedó mal, dime «borra el recibo 27» o «borra ese recibo»: te muestro qué se "
+    "deshace y te pido confirmación. Los que traen abono a capital se borran desde "
+    "la aplicación de escritorio."
 )
 
 _AYUDA_APORTE = (

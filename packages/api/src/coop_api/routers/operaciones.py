@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated
 
 from coop_contracts.respuestas import (
@@ -15,6 +16,8 @@ from coop_contracts.respuestas import (
     CuotaAmortizacion,
     DevolucionTotalRequest,
     DevolucionTotalResponse,
+    EliminarReciboRequest,
+    EliminarReciboResponse,
     PagoResultItem,
     PagosRequest,
     PagosResponse,
@@ -37,7 +40,9 @@ from coop_core.services.credito_service import CreditoService
 from coop_core.services.devolucion_total_service import DevolucionTotalService
 from coop_core.services.pago_service import PagoService
 from coop_core.services.retiro_service import RetiroService
+from coop_core.services.reversion_service import ReversionService
 from coop_core.utils.fecha import get_hoy_str
+from coop_core.utils.numeracion import id_de_recibo
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse
 
@@ -45,7 +50,10 @@ import coop_api.idempotency as idem
 from coop_api import notificaciones_wire
 from coop_api.deps import AuthDep, DbDep
 from coop_api.errors import not_found, value_error_to_response
+from coop_api.recibos import secuencia
 from coop_api.recibos import wire as recibos_wire
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/operaciones", tags=["operaciones"])
 
@@ -539,4 +547,57 @@ def pagar_salario(
     recibos_wire.guardar_recibo_salario(db, recibo_id, fecha_str, body.mes, body.monto)
     idem.store(db, idem_key, "POST /operaciones/salario", payload_json, resp.model_dump())
     db.commit()
+    return resp
+
+
+@router.post("/eliminaciones-recibo", status_code=200, response_model=None)
+def eliminar_recibo(
+    body: EliminarReciboRequest,
+    db: DbDep,
+    _auth: AuthDep,
+    idempotency_key: IdempDep = None,  # type: ignore[assignment]
+) -> EliminarReciboResponse | JSONResponse:
+    """Elimina un recibo del año en curso y deshace sus movimientos.
+
+    Todo va en una sola transacción. Primero se bloquea la creación de recibos,
+    porque el número que se libera se vuelve a usar.
+    """
+    idem_key = _require_idem(idempotency_key)
+    payload_json = body.model_dump_json()
+    try:
+        cached = idem.check(db, idem_key, "POST /operaciones/eliminaciones-recibo", payload_json)
+    except ValueError:
+        return value_error_to_response(ValueError("IDEMPOTENCY_CONFLICT"))
+    if cached:
+        return EliminarReciboResponse.model_validate(cached)
+
+    if not secuencia.bloquear_recibos(db):
+        db.rollback()
+        return value_error_to_response(
+            ValueError("Hay otra operación en curso en este momento. No eliminé nada; intenta de nuevo.")
+        )
+    try:
+        recibo_id = id_de_recibo(db, body.numero)
+        if recibo_id is None:
+            db.rollback()
+            return not_found(
+                "RECIBO_NO_ENCONTRADO", f"No existe el recibo {body.numero} en el año contable actual."
+            )
+        resultado = ReversionService(db, ConfigRepository(db)).eliminar(recibo_id, body.huella)
+        secuencia.liberar_numero(db)
+        resp = EliminarReciboResponse(
+            recibo_id=recibo_id,
+            numero=body.numero,
+            caja_delta=resultado["caja_delta"],
+            saldo_caja_nuevo=resultado["nuevo_saldo_caja"],
+        )
+        idem.store(db, idem_key, "POST /operaciones/eliminaciones-recibo", payload_json, resp.model_dump())
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        return value_error_to_response(exc)
+    except Exception:
+        db.rollback()
+        raise
+    logger.info("Recibo eliminado: id=%s numero=%s", recibo_id, body.numero)
     return resp
