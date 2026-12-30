@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import re
-from datetime import date
 from typing import Any
 
 import pytest
@@ -15,7 +14,6 @@ from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
 AUTH = {"Authorization": "Bearer test-secret"}
-FECHA = date(2026, 12, 29)
 NUM = "+573001234567"
 
 
@@ -49,46 +47,36 @@ def test_plantillas_cumplen_las_reglas_de_meta(tipo: m.TipoMensaje) -> None:
     assert len(palabras) >= 3 * len(variables)
 
 
-def test_aporte_familiar_dice_cuanto_es_de_cada_uno() -> None:
-    msg = m.mensaje_aporte(401, FECHA, [_aporte("JOSE CARLOS", 50000), _aporte("ANA MARIA", 30000)], 6000)
-    assert msg.variables == (
-        "401",
-        "29 de diciembre de 2026",
-        "$80.000 ($50.000 de Jose y $30.000 de Ana)",
-        "$6.000",
-        "$86.000",
+def test_aporte_familiar_suma_los_aportes() -> None:
+    msg = m.mensaje_aporte(401, [_aporte("JOSE CARLOS", 50000), _aporte("ANA MARIA", 30000)])
+    assert msg.texto("Jose") == (
+        "Hola Jose 👋\n\nRecibimos tu aporte de *$80.000*.\nEste es tu recibo N.º 401."
+        "\n\n¡Que tengas un excelente día!"
     )
 
 
-def test_pago_con_mora_la_muestra_en_el_total() -> None:
-    msg = m.mensaje_pago(401, FECHA, [_pago(442, 5, 5, mora=2000)])
-    assert msg.variables[2:] == (
-        "$116.000 (letra 442, cuota 5 de 12)",
-        "$118.000 (incluye $2.000 de mora)",
-        "$700.000",
-    )
+def test_pago_dice_letra_cuota_y_total_con_mora() -> None:
+    msg = m.mensaje_pago(401, [_pago(442, 5, 5, mora=2000)])
+    assert msg.variables == ("$118.000", "letra 442, cuota 5 de 12", "401")
 
 
 def test_pago_de_varias_letras_y_abono() -> None:
-    msg = m.mensaje_pago(401, FECHA, [_pago(442, 5, 7), _pago(450, "ABONO", "ABONO")])
-    assert msg.variables[2] == (
-        "$116.000 (letra 442, cuotas 5 a 7 de 12) y $116.000 (letra 450, abono a capital)"
-    )
-    assert msg.variables[4] == "$700.000 (letra 442) y $700.000 (letra 450)"
+    msg = m.mensaje_pago(401, [_pago(442, 5, 7), _pago(450, "ABONO", "ABONO")])
+    assert "por la letra 442, cuotas 5 a 7 de 12 y la letra 450, abono a capital." in msg.texto("Jose")
 
 
-def test_combinado_suma_todo() -> None:
-    msg = m.mensaje_combinado(401, FECHA, [_aporte("JOSE", 50000)], [_pago(442, 5, 5)], 3000)
-    assert msg.variables[5] == "$169.000"
+def test_combinado_separa_aporte_y_pago() -> None:
+    msg = m.mensaje_combinado(401, [_aporte("JOSE", 50000)], [_pago(442, 5, 5)])
+    assert msg.variables == ("$50.000", "$116.000", "letra 442, cuota 5 de 12", "401")
 
 
 def test_cantidad_de_variables_coincide_con_cada_plantilla() -> None:
     mensajes = [
-        m.mensaje_aporte(1, FECHA, [_aporte("JOSE", 1)], 0),
-        m.mensaje_pago(1, FECHA, [_pago(1, 1, 1)]),
-        m.mensaje_combinado(1, FECHA, [_aporte("JOSE", 1)], [_pago(1, 1, 1)], 0),
-        m.mensaje_retiro(1, FECHA, 1, 0),
-        m.mensaje_credito(1, FECHA, 1, 1, 1, FECHA),
+        m.mensaje_aporte(1, [_aporte("JOSE", 1)]),
+        m.mensaje_pago(1, [_pago(1, 1, 1)]),
+        m.mensaje_combinado(1, [_aporte("JOSE", 1)], [_pago(1, 1, 1)]),
+        m.mensaje_retiro(1, 1),
+        m.mensaje_credito(1, 1, 1),
     ]
     assert {x.tipo for x in mensajes} == set(m.PLANTILLAS)
     for x in mensajes:

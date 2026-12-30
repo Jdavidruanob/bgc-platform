@@ -28,7 +28,6 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from coop_core.config.papeleria import PAPELERIA_POR_APORTE
 from coop_core.db.connection import DbConnection
 from coop_core.repositories.notificaciones_repo import NotificacionesRepository
 from coop_core.repositories.socios_repo import SociosRepository
@@ -127,9 +126,7 @@ def notificar_aportes(db: DbConnection, resultado: dict[str, Any], recibi_de: di
     mensaje = _armar(
         lambda: mensajes_recibo.mensaje_aporte(
             numero_de_recibo(db, recibo_id),
-            recibos_wire.a_date(resultado["fecha"]),
             [recibos_wire.linea_aporte(a) for a in resultado["aportes"]],
-            PAPELERIA_POR_APORTE * int(resultado["count_cobrables"]),
         )
     )
     _notificar_recibo(db, recibi_de, recibo_id, mensaje)
@@ -140,9 +137,7 @@ def notificar_retiro(db: DbConnection, resultado: dict[str, Any], socio: dict[st
     mensaje = _armar(
         lambda: mensajes_recibo.mensaje_retiro(
             numero_de_recibo(db, recibo_id),
-            recibos_wire.a_date(resultado["fecha"]),
             int(resultado["monto"]),
-            int(resultado["saldo_nuevo"]),
         )
     )
     _notificar_recibo(db, socio, recibo_id, mensaje)
@@ -153,39 +148,22 @@ def notificar_pagos(db: DbConnection, resultado: dict[str, Any], recibi_de: dict
     mensaje = _armar(
         lambda: mensajes_recibo.mensaje_pago(
             numero_de_recibo(db, recibo_id),
-            recibos_wire.a_date(resultado["fecha"]),
             recibos_wire.lineas_pago(db, resultado),
         )
     )
     _notificar_recibo(db, recibi_de, recibo_id, mensaje)
 
 
-def notificar_combinado(
-    db: DbConnection, resultado: dict[str, Any], recibi_de: dict[str, Any], n_cobrables: int
-) -> None:
+def notificar_combinado(db: DbConnection, resultado: dict[str, Any], recibi_de: dict[str, Any]) -> None:
     recibo_id = int(resultado["recibo_id"])
     mensaje = _armar(
         lambda: mensajes_recibo.mensaje_combinado(
             numero_de_recibo(db, recibo_id),
-            recibos_wire.a_date(resultado["fecha"]),
             [recibos_wire.linea_aporte(a) for a in resultado["aportes"]],
             recibos_wire.lineas_pago(db, resultado),
-            PAPELERIA_POR_APORTE * n_cobrables,
         )
     )
     _notificar_recibo(db, recibi_de, recibo_id, mensaje)
-
-
-def _mensaje_credito(resultado: dict[str, Any]) -> MensajeRecibo:
-    primera = resultado["tabla_amortizacion"][0]
-    return mensajes_recibo.mensaje_credito(
-        int(resultado["letra_id"]),
-        recibos_wire.a_date(resultado["fecha"]),
-        int(resultado["capital"]),
-        int(resultado["n_cuotas"]),
-        int(primera["cuota_mensual"]),
-        recibos_wire.a_date(primera["fecha_vencimiento"]),
-    )
 
 
 def notificar_credito_nuevo(db: DbConnection, resultado: dict[str, Any]) -> None:
@@ -193,7 +171,11 @@ def notificar_credito_nuevo(db: DbConnection, resultado: dict[str, Any]) -> None
     adjunta esa (documento_tipo='liquidacion', documento_id=letra_id)."""
     repo = NotificacionesRepository(db)
     letra_id = int(resultado["letra_id"])
-    mensaje = _armar(lambda: _mensaje_credito(resultado))
+    mensaje = _armar(
+        lambda: mensajes_recibo.mensaje_credito(
+            letra_id, int(resultado["capital"]), int(resultado["n_cuotas"])
+        )
+    )
     for s in resultado["socios"]:
         socio_id = int(s["id"])
         _encolar(repo, socio_id, _socio_por_id(db, socio_id), "liquidacion", letra_id, mensaje)

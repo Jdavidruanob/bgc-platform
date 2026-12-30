@@ -90,7 +90,7 @@ Deben estar redactadas en tono transaccional para evitar clasificación como mar
 ### Actualización 2026-12-29: plantillas con los datos del recibo
 
 El mensaje de un comprobante lleva ahora el recibo **como imagen** (WhatsApp no deja controlar la
-miniatura de un PDF y muchos socios no notaban que había un documento), sus datos en el texto y un
+miniatura de un PDF y muchos socios no notaban que había un documento), un texto corto con lo clave y un
 botón «Descargar PDF».
 
 | Tipo | Plantilla en Meta | Documento |

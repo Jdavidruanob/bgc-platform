@@ -744,8 +744,7 @@ def test_borrador_lleva_los_datos_del_recibo(client: TestClient, socio_pedro, db
     n = _notifs(db_conn)[0]
     datos = json.loads(n["detalle"])
     assert datos["tipo"] == "aporte"
-    assert datos["variables"][0] == "Pedro"
-    assert datos["variables"][3:] == ["$50.000", "$3.000", "$53.000"]
+    assert datos["variables"][:2] == ["Pedro", "$50.000"]
     assert not any("\n" in v or "\t" in v for v in datos["variables"])
     assert all(v in n["texto"] for v in datos["variables"])
     assert "{{" not in n["texto"]
