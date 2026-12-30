@@ -9,14 +9,15 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import Counter
 
 from coop_bot.api.cliente import ApiClient, ApiError
 
 logger = logging.getLogger(__name__)
 
 _TTL_SEGUNDOS = 600
-# Para el prompt de la transcripción (acepta ~224 tokens): solo nombres cortos.
-_MAX_CARACTERES_AUDIO = 700
+# Para el prompt de la transcripción: apellidos frecuentes y nombres cortos.
+_MAX_CARACTERES_AUDIO = 1000
 
 
 class Vocabulario:
@@ -40,12 +41,16 @@ class Vocabulario:
             logger.warning("No se pudo cargar el vocabulario de socios", exc_info=True)
 
     async def para_audio(self) -> str | None:
-        """Pista para el transcriptor: términos de la cooperativa y nombres de pila."""
+        """Pista para el transcriptor: los apellidos que más se repiten y los
+        nombres de pila. Sin los apellidos, «Burbano» se oye «Urbano»."""
         await self._refrescar()
         if not self._socios:
             return None
-        nombres: list[str] = []
-        vistos: set[str] = set()
+        apellidos = Counter(
+            parte for completo in self._socios for parte in completo.split()[1:] if len(parte) > 3
+        )
+        nombres = [apellido for apellido, veces in apellidos.most_common() if veces > 1]
+        vistos = {n.lower() for n in nombres}
         for completo in self._socios:
             for parte in completo.split()[:2]:
                 if parte.lower() not in vistos:

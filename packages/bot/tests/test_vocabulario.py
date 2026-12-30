@@ -49,6 +49,21 @@ async def test_pista_de_audio_trae_nombres_de_pila(mocker: MockerFixture) -> Non
     assert "Karoll" in pista
 
 
+async def test_pista_de_audio_trae_los_apellidos_que_se_repiten(mocker: MockerFixture) -> None:
+    cliente = _cliente(mocker)
+    cliente.listar_socios.return_value = SociosSearchResponse(
+        socios=[
+            SocioSearchItem(
+                id=i, nombres=n, apellidos="Burbano", nombre_completo=f"{n} Luis Burbano", score=1.0
+            )
+            for i, n in enumerate(("Pedro", "Ana"))
+        ]
+    )
+    pista = await Vocabulario(cliente).para_audio()
+    assert pista is not None
+    assert pista.count("Burbano") == 1
+
+
 async def test_contexto_para_el_llm_trae_nombres_completos_y_familias(mocker: MockerFixture) -> None:
     contexto = await Vocabulario(_cliente(mocker)).para_llm()
     assert contexto is not None

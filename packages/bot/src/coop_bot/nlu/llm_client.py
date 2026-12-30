@@ -46,9 +46,27 @@ class LlmClient:
                 exc_info=True,
             )
             contenido = await self._pedir(self._modelo_respaldo, texto, contexto)
-        return self._parsear(contenido, texto)
+        intencion, error = self._parsear(contenido)
+        if intencion is None:
+            # Casi siempre entendió bien y solo dejó mal un campo: se le muestra
+            # el error para que lo corrija, en vez de botar todo el mensaje.
+            logger.warning("Respuesta del LLM inválida; se le pide corregirla: %s", error)
+            try:
+                corregido = await self._pedir(
+                    self._modelo, texto, contexto, correccion=(contenido or "", error)
+                )
+                intencion, error = self._parsear(corregido)
+            except Exception:
+                logger.warning("Falló la corrección de la respuesta del LLM", exc_info=True)
+        if intencion is None:
+            logger.warning("El LLM no dio una respuesta válida: %s", error)
+            return IntDesconocida(intencion="desconocida", texto_original=texto)
+        return intencion
 
-    async def _pedir(self, modelo: str, texto: str, contexto: str | None) -> str | None:
+    async def _pedir(
+        self, modelo: str, texto: str, contexto: str | None, correccion: tuple[str, str] | None = None
+    ) -> str | None:
+        """`correccion`: (respuesta anterior, por qué no sirvió)."""
         mensajes: list[ChatCompletionMessageParam] = [{"role": "system", "content": self._prompt_sistema}]
         if contexto:
             mensajes.append(
@@ -62,6 +80,19 @@ class LlmClient:
                 }
             )
         mensajes.append({"role": "user", "content": texto})
+        if correccion:
+            anterior, error = correccion
+            mensajes.append({"role": "assistant", "content": anterior})
+            mensajes.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"Ese JSON no es válido: {error}\nCorrígelo con lo que dice el mensaje original y "
+                        "devuelve el JSON completo. No inventes datos: si de verdad falta algo que no se "
+                        'dijo, usa "incompleta".'
+                    ),
+                }
+            )
         respuesta = await self._client.chat.completions.create(
             model=modelo,
             temperature=0,
@@ -84,11 +115,28 @@ class LlmClient:
         )
         return respuesta.choices[0].message.content
 
-    def _parsear(self, contenido: str | None, texto_original: str) -> Intencion:
-        if contenido is None:
-            return IntDesconocida(intencion="desconocida", texto_original=texto_original)
+    def _parsear(self, contenido: str | None) -> tuple[Intencion | None, str]:
+        """(intención, "") o (None, por qué no es válida)."""
         try:
-            datos = json.loads(contenido)
-            return _INTENCION_ADAPTER.validate_python(datos)
-        except (json.JSONDecodeError, ValidationError):
-            return IntDesconocida(intencion="desconocida", texto_original=texto_original)
+            datos = json.loads(contenido or "")
+        except json.JSONDecodeError:
+            return None, "no es un objeto JSON"
+        try:
+            return _INTENCION_ADAPTER.validate_python(datos), ""
+        except ValidationError as exc:
+            return None, _resumir_error(exc)
+
+
+def _resumir_error(exc: ValidationError) -> str:
+    """Solo los errores del tipo de intención que el LLM eligió: la validación
+    prueba con todos y los demás no vienen al caso. Sin los valores recibidos,
+    porque esto va a los logs."""
+    por_tipo: dict[str, list[str]] = {}
+    descartados: set[str] = set()
+    for error in exc.errors(include_input=False, include_url=False):
+        tipo, *campo = (str(p) for p in error["loc"]) if error["loc"] else ("",)
+        if campo == ["intencion"]:
+            descartados.add(tipo)
+        por_tipo.setdefault(tipo, []).append(f"{'.'.join(campo) or 'general'}: {error['msg']}")
+    utiles = [m for tipo, mensajes in por_tipo.items() if tipo not in descartados for m in mensajes]
+    return "; ".join(utiles) or "la «intencion» no existe"
