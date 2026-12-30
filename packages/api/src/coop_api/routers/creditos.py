@@ -22,6 +22,7 @@ from coop_api.recibos.generador import (
     SocioBasico,
     generar_xlsx_liquidacion,
 )
+from coop_api.recibos.imagen import pdf_a_png
 from coop_api.recibos.pdf_converter import PdfConversionError, xlsx_a_pdf
 from coop_api.recibos.repositorio import LiquidacionesArchivosRepository
 
@@ -107,6 +108,15 @@ def descargar_liquidacion_pdf(letra_id: int, db: DbDep, _auth: AuthDep) -> Respo
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="Liquidacion_letra_{letra_id}.pdf"'},
     )
+
+
+@router.get("/{letra_id}/liquidacion/imagen", response_model=None)
+def descargar_liquidacion_imagen(letra_id: int, db: DbDep, _auth: AuthDep) -> Response | JSONResponse:
+    """La liquidación como PNG, para mostrarla directo en el chat de WhatsApp."""
+    pdf = LiquidacionesArchivosRepository(db).obtener_pdf(letra_id)
+    if pdf is None:
+        return not_found("LIQUIDACION_NO_ENCONTRADA", f"No hay liquidación PDF para la letra {letra_id}.")
+    return Response(content=pdf_a_png(pdf), media_type="image/png")
 
 
 @router.get("/{letra_id}/liquidacion/xlsx", response_model=None)

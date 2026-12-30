@@ -82,3 +82,38 @@ def client(db_conn: SqliteTestConn) -> Generator[TestClient, None, None]:
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
+
+
+@pytest.fixture()
+def socio_pedro(db_conn) -> int:
+    from coop_core.repositories.socios_repo import SociosRepository
+
+    repo = SociosRepository(db_conn)
+    sid = repo.save(
+        "Pedro Antonio",
+        "Gómez Ruiz",
+        "3001234567",
+        None,
+        saldo=320000,
+        whatsapp_e164="+573001234567",
+    )
+    db_conn.commit()
+    return sid
+
+
+@pytest.fixture()
+def credito_pedro(db_conn, socio_pedro) -> int:
+    from datetime import date
+
+    from coop_core.repositories.creditos_repo import CreditosRepository
+    from coop_core.repositories.liquidaciones_repo import LiquidacionesRepository
+    from coop_core.services.amortization import build_amortization_schedule
+
+    creditos_repo = CreditosRepository(db_conn)
+    liq_repo = LiquidacionesRepository(db_conn)
+    fecha = date(2025, 1, 1)
+    letra_id = creditos_repo.create([socio_pedro], 1200000, 0.02, 12, str(fecha))
+    cuotas = build_amortization_schedule(letra_id, 1200000, 0.02, 12, fecha)
+    liq_repo.save_all(cuotas)
+    db_conn.commit()
+    return letra_id

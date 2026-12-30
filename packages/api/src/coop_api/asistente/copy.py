@@ -106,6 +106,18 @@ def liquidacion_caption(letra_id: int, fecha_hoy: str) -> str:
     return f"Liquidación al día de hoy ({fecha_hoy}) de tu crédito con letra #{letra_id} ✅"
 
 
+def recibo_caption(numero: int) -> str:
+    return f"Recibo N.º {numero}"
+
+
+def liquidacion_inicial_caption(letra_id: int) -> str:
+    return f"Liquidación del crédito con letra #{letra_id}"
+
+
+def comprobante_no_encontrado() -> str:
+    return "Ese documento ya no está disponible. Escríbele a la cooperativa si lo necesitas."
+
+
 def liquidacion_no_disponible() -> str:
     return "Ahora mismo no puedo generar ese documento 😕 Inténtalo de nuevo en unos minutos."
 

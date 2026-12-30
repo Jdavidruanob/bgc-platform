@@ -42,7 +42,7 @@ def _soffice_disponible() -> bool:
     return shutil.which("soffice") is not None or shutil.which("libreoffice") is not None
 
 
-def _a_date(fecha_str_o_dt: str | date | datetime) -> date:
+def a_date(fecha_str_o_dt: str | date | datetime) -> date:
     if isinstance(fecha_str_o_dt, datetime):
         return fecha_str_o_dt.date()
     if isinstance(fecha_str_o_dt, date):
@@ -54,7 +54,7 @@ def _socio(dato: dict[str, Any]) -> SocioBasico:
     return SocioBasico(nombres=str(dato["nombres"]), apellidos=str(dato["apellidos"]))
 
 
-def _aporte(a: dict[str, Any]) -> LineaAporte:
+def linea_aporte(a: dict[str, Any]) -> LineaAporte:
     return LineaAporte(
         socio=SocioBasico(nombres=str(a["nombres"]), apellidos=str(a["apellidos"])),
         monto=int(a["monto"]),
@@ -86,6 +86,10 @@ def _total_cuotas(db: DbConnection, letra_id: int) -> int:
     return int(fila["no_cuotas"]) if fila else 0
 
 
+def lineas_pago(db: DbConnection, resultado: dict[str, Any]) -> list[LineaPago]:
+    return [_pago(p, _total_cuotas(db, int(p["letra_id"]))) for p in resultado["pagos"]]
+
+
 def _persistir(db: DbConnection, recibo_id: int, tipo: TipoRecibo, xlsx: bytes) -> None:
     if not _soffice_disponible():
         # Entorno sin LibreOffice (tests, dev sin instalarlo). El xlsx queda
@@ -111,7 +115,7 @@ def guardar_recibo_salario(
     datos = DatosSalario(
         recibo_id=recibo_id,
         valor=monto,
-        fecha=_a_date(fecha),
+        fecha=a_date(fecha),
         mes=mes,
         numero=numero_de_recibo(db, recibo_id),
     )
@@ -127,9 +131,9 @@ def guardar_recibo_aporte(
     datos = DatosRecibo(
         recibo_id=int(resultado["recibo_id"]),
         numero=numero_de_recibo(db, int(resultado["recibo_id"])),
-        fecha=_a_date(resultado["fecha"]),
+        fecha=a_date(resultado["fecha"]),
         recibi_de=_socio(recibi_de),
-        aportes=[_aporte(a) for a in resultado["aportes"]],
+        aportes=[linea_aporte(a) for a in resultado["aportes"]],
         num_aportes_cobrables=int(resultado["count_cobrables"]),
     )
     xlsx = generador.generar_xlsx_aporte(datos)
@@ -144,7 +148,7 @@ def guardar_recibo_retiro(
     datos = DatosRecibo(
         recibo_id=int(resultado["recibo_id"]),
         numero=numero_de_recibo(db, int(resultado["recibo_id"])),
-        fecha=_a_date(resultado["fecha"]),
+        fecha=a_date(resultado["fecha"]),
         recibi_de=_socio(socio),
         socio_retiro=_socio(socio),
         monto_retiro=int(resultado["monto"]),
@@ -161,7 +165,7 @@ def guardar_recibo_devolucion_total(
     datos = DatosRecibo(
         recibo_id=int(resultado["recibo_id"]),
         numero=numero_de_recibo(db, int(resultado["recibo_id"])),
-        fecha=_a_date(resultado["fecha"]),
+        fecha=a_date(resultado["fecha"]),
         recibi_de=_socio(socio),
         socio_retiro=_socio(socio),
         monto_retiro=int(resultado["monto"]),
@@ -175,11 +179,11 @@ def guardar_recibo_pago(
     resultado: dict[str, Any],
     recibi_de: dict[str, Any],
 ) -> None:
-    pagos = [_pago(p, _total_cuotas(db, int(p["letra_id"]))) for p in resultado["pagos"]]
+    pagos = lineas_pago(db, resultado)
     datos = DatosRecibo(
         recibo_id=int(resultado["recibo_id"]),
         numero=numero_de_recibo(db, int(resultado["recibo_id"])),
-        fecha=_a_date(resultado["fecha"]),
+        fecha=a_date(resultado["fecha"]),
         recibi_de=_socio(recibi_de),
         pagos=pagos,
     )
@@ -193,13 +197,13 @@ def guardar_recibo_combinado(
     recibi_de: dict[str, Any],
     n_cobrables: int,
 ) -> None:
-    pagos = [_pago(p, _total_cuotas(db, int(p["letra_id"]))) for p in resultado["pagos"]]
+    pagos = lineas_pago(db, resultado)
     datos = DatosRecibo(
         recibo_id=int(resultado["recibo_id"]),
         numero=numero_de_recibo(db, int(resultado["recibo_id"])),
-        fecha=_a_date(resultado["fecha"]),
+        fecha=a_date(resultado["fecha"]),
         recibi_de=_socio(recibi_de),
-        aportes=[_aporte(a) for a in resultado["aportes"]],
+        aportes=[linea_aporte(a) for a in resultado["aportes"]],
         pagos=pagos,
         num_aportes_cobrables=n_cobrables,
     )
@@ -223,7 +227,7 @@ def guardar_liquidacion_credito(db: DbConnection, resultado: dict[str, Any]) -> 
         capital=int(resultado["capital"]),
         interes=float(resultado["interes"]),
         n_cuotas=int(resultado["n_cuotas"]),
-        fecha_inicio=_a_date(resultado["fecha"]),
+        fecha_inicio=a_date(resultado["fecha"]),
         socios=[
             SocioBasico(nombres=str(s["nombres"]), apellidos=str(s["apellidos"])) for s in resultado["socios"]
         ],

@@ -271,6 +271,20 @@ class ApiClient:
             self._lanzar_error(response)
         return response.content
 
+    async def descargar_imagen(self, documento_tipo: str, documento_id: int) -> bytes | None:
+        """PNG del recibo o de la liquidación. None si el API responde 404."""
+        ruta = (
+            f"/creditos/{documento_id}/liquidacion/imagen"
+            if documento_tipo == "liquidacion"
+            else f"/recibos/{documento_id}/imagen"
+        )
+        response = await self._pedir(lambda: self._client.get(ruta))
+        if response.status_code == 404:
+            return None
+        if response.is_error:
+            self._lanzar_error(response)
+        return response.content
+
     async def descargar_pdf_liquidacion(self, letra_id: int) -> bytes | None:
         """PDF de la liquidación de un crédito. None si el API responde 404."""
         response = await self._pedir(lambda: self._client.get(f"/creditos/{letra_id}/liquidacion/pdf"))

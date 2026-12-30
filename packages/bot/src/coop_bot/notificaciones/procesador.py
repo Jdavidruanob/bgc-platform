@@ -14,7 +14,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 
-from coop_contracts.notificador import Notificador, ParamsPlantilla, ParamsRecordatorio
+from coop_contracts.notificador import Notificador, ParamsPlantilla, ParamsRecordatorio, PlantillaDetallada
 from coop_contracts.respuestas import NotificacionPendiente
 
 from coop_bot.api.cliente import ApiClient, ApiError
@@ -95,7 +95,7 @@ async def _procesar_una(
                 notificacion.texto,
                 contenido,
                 nombre_archivo,
-                _params_plantilla(notificacion),
+                _params_plantilla(notificacion, await _detallada(cliente, notificacion)),
             )
         elif notificacion.documento_tipo == "recordatorio_cuota":
             resultado = await asyncio.to_thread(
@@ -133,7 +133,32 @@ async def _procesar_una(
 _DOCUMENTO_POR_TIPO = {"recibo": "recibo", "liquidacion": "liquidación"}
 
 
-def _params_plantilla(notificacion: NotificacionPendiente) -> ParamsPlantilla | None:
+async def _detallada(cliente: ApiClient, notificacion: NotificacionPendiente) -> PlantillaDetallada | None:
+    """Datos e imagen del comprobante. None si el API no los trae
+    (notificaciones viejas) o la imagen no se pudo generar: se manda entonces
+    la plantilla sencilla, que siempre funciona."""
+    try:
+        datos = json.loads(notificacion.detalle or "")
+        tipo, variables = str(datos["tipo"]), [str(v) for v in datos["variables"]]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if notificacion.documento_tipo is None or notificacion.documento_id is None:
+        return None
+    try:
+        imagen = await cliente.descargar_imagen(notificacion.documento_tipo, notificacion.documento_id)
+    except ApiError:
+        logger.warning("Sin imagen para la notificación %s", notificacion.id, exc_info=True)
+        return None
+    if imagen is None:
+        return None
+    return PlantillaDetallada(
+        tipo=tipo, variables=variables, imagen=imagen, boton_payload=f"doc:{notificacion.id}"
+    )
+
+
+def _params_plantilla(
+    notificacion: NotificacionPendiente, detallada: PlantillaDetallada | None
+) -> ParamsPlantilla | None:
     """Variables de la plantilla de Meta. None si la notificación no trae el
     resumen de una línea (notificaciones viejas, anteriores a la plantilla):
     en ese caso se manda como texto libre."""
@@ -142,7 +167,7 @@ def _params_plantilla(notificacion: NotificacionPendiente) -> ParamsPlantilla | 
     partes = notificacion.socio_nombre.strip().split()
     nombre = partes[0].capitalize() if partes else "socio"
     documento = _DOCUMENTO_POR_TIPO.get(notificacion.documento_tipo or "", "recibo")
-    return ParamsPlantilla(nombre=nombre, documento=documento)
+    return ParamsPlantilla(nombre=nombre, documento=documento, detallada=detallada)
 
 
 def _params_recordatorio(notificacion: NotificacionPendiente) -> ParamsRecordatorio | None:

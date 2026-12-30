@@ -5,6 +5,7 @@ from coop_bot.api.cliente import ApiClient
 from coop_bot.notificaciones.procesador import (
     EnvioRealizado,
     ResumenProcesamiento,
+    _detallada,
     _procesar_una,
     procesar_pendientes,
 )
@@ -266,3 +267,38 @@ def test_aceptado_por_cloud_api_no_se_anuncia_como_entregado() -> None:
     assert _texto_aviso_operador(resumen) == ""
     assert resumen.envios[0].esperando_confirmacion is True
     assert resumen.envios[0].entregado is False
+
+
+class _ClienteConImagen:
+    def __init__(self, imagen: bytes | None) -> None:
+        self.imagen = imagen
+
+    async def descargar_imagen(self, documento_tipo: str, documento_id: int) -> bytes | None:
+        return self.imagen
+
+
+async def test_detallada_arma_la_plantilla_y_cae_a_la_sencilla_si_falta_algo() -> None:
+    def notificacion(detalle: str) -> NotificacionPendiente:
+        return NotificacionPendiente(
+            id=5,
+            socio_id=1,
+            numero_e164="+573112223344",
+            texto="hola",
+            fecha_creacion="2026-12-29",
+            detalle=detalle,
+            documento_tipo="recibo",
+            documento_id=9,
+        )
+
+    completa = notificacion(json.dumps({"tipo": "aporte", "variables": ["Pedro", "27"]}))
+    detallada = await _detallada(_ClienteConImagen(b"png"), completa)  # type: ignore[arg-type]  # doble mínimo
+    assert detallada is not None
+    assert (detallada.tipo, detallada.variables, detallada.boton_payload) == (
+        "aporte",
+        ["Pedro", "27"],
+        "doc:5",
+    )
+
+    assert await _detallada(_ClienteConImagen(None), completa) is None  # type: ignore[arg-type]  # doble mínimo
+    vieja = notificacion("recibo")
+    assert await _detallada(_ClienteConImagen(b"png"), vieja) is None  # type: ignore[arg-type]  # doble mínimo

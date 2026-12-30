@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+TIPOS_RECIBO = ("aporte", "pago", "combinado", "retiro", "credito")
 
 
 class ConfigError(Exception):
@@ -39,6 +41,11 @@ class Config:
     # Plantilla del recordatorio de cuota próxima a vencer (sin documento
     # adjunto, así que es una plantilla distinta a `whatsapp_plantilla`).
     whatsapp_plantilla_recordatorio: str | None = None
+    # Plantillas con los datos del recibo, por tipo de operación:
+    # {"aporte": "recibo_aporte", ...}. A los tipos que no estén aquí se les
+    # manda la sencilla (`whatsapp_plantilla`), así que se pueden ir activando a
+    # medida que Meta las aprueba.
+    whatsapp_plantillas_recibo: dict[str, str] = field(default_factory=dict)
 
     @property
     def telegram_operador_chat_id(self) -> int:
@@ -67,7 +74,24 @@ class Config:
             whatsapp_plantilla=os.environ.get("WHATSAPP_PLANTILLA") or None,
             whatsapp_plantilla_idioma=os.environ.get("WHATSAPP_PLANTILLA_IDIOMA") or "es",
             whatsapp_plantilla_recordatorio=os.environ.get("WHATSAPP_PLANTILLA_RECORDATORIO") or None,
+            whatsapp_plantillas_recibo=cls._leer_plantillas_recibo(),
         )
+
+    @staticmethod
+    def _leer_plantillas_recibo() -> dict[str, str]:
+        """`WHATSAPP_PLANTILLAS_RECIBO=aporte:recibo_aporte,pago:recibo_pago`."""
+        plantillas: dict[str, str] = {}
+        for parte in os.environ.get("WHATSAPP_PLANTILLAS_RECIBO", "").split(","):
+            if not parte.strip():
+                continue
+            tipo, _, nombre = (p.strip() for p in parte.partition(":"))
+            if tipo not in TIPOS_RECIBO or not nombre:
+                raise ConfigError(
+                    f"WHATSAPP_PLANTILLAS_RECIBO: no entiendo '{parte.strip()}'. Usa tipo:nombre, "
+                    f"con tipo entre {', '.join(TIPOS_RECIBO)}."
+                )
+            plantillas[tipo] = nombre
+        return plantillas
 
     @staticmethod
     def _leer_operadores() -> tuple[int, ...]:

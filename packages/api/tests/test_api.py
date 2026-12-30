@@ -1,5 +1,6 @@
 """Tests de integración de coop-api con SQLite en memoria."""
 
+import json
 import uuid
 from typing import Any
 
@@ -17,23 +18,6 @@ def _idem() -> dict:
 
 
 @pytest.fixture()
-def socio_pedro(db_conn) -> int:
-    from coop_core.repositories.socios_repo import SociosRepository
-
-    repo = SociosRepository(db_conn)
-    sid = repo.save(
-        "Pedro Antonio",
-        "Gómez Ruiz",
-        "3001234567",
-        None,
-        saldo=320000,
-        whatsapp_e164="+573001234567",
-    )
-    db_conn.commit()
-    return sid
-
-
-@pytest.fixture()
 def socio_maria(db_conn) -> int:
     from coop_core.repositories.socios_repo import SociosRepository
 
@@ -41,24 +25,6 @@ def socio_maria(db_conn) -> int:
     sid = repo.save("María", "López Herrera", "3112223344", None, saldo=250000, whatsapp_e164="+573112223344")
     db_conn.commit()
     return sid
-
-
-@pytest.fixture()
-def credito_pedro(db_conn, socio_pedro) -> int:
-    from datetime import date
-
-    from coop_core.repositories.creditos_repo import CreditosRepository
-    from coop_core.repositories.liquidaciones_repo import LiquidacionesRepository
-    from coop_core.services.amortization import build_amortization_schedule
-
-    creditos_repo = CreditosRepository(db_conn)
-    liq_repo = LiquidacionesRepository(db_conn)
-    fecha = date(2025, 1, 1)
-    letra_id = creditos_repo.create([socio_pedro], 1200000, 0.02, 12, str(fecha))
-    cuotas = build_amortization_schedule(letra_id, 1200000, 0.02, 12, fecha)
-    liq_repo.save_all(cuotas)
-    db_conn.commit()
-    return letra_id
 
 
 # ── Health ────────────────────────────────────────────────────────────────────
@@ -766,9 +732,9 @@ def test_borrador_saluda_por_nombre(client: TestClient, socio_pedro, db_conn):
     assert "Pedro" in _borradores(client, "recibo", recibo_id)[0]["socio_nombre"]
 
 
-def test_borrador_detalle_en_una_sola_linea(client: TestClient, socio_pedro, db_conn):
-    """`detalle` viaja como variable de la plantilla de Meta, que rechaza
-    saltos de línea y tabulaciones."""
+def test_borrador_lleva_los_datos_del_recibo(client: TestClient, socio_pedro, db_conn):
+    """`detalle` trae las variables de la plantilla de Meta, que rechaza
+    saltos de línea y tabulaciones dentro de una variable."""
     r = client.post(
         "/operaciones/aportes",
         json={"recibi_de_id": socio_pedro, "aportes": [{"socio_id": socio_pedro, "monto": 50000}]},
@@ -776,10 +742,32 @@ def test_borrador_detalle_en_una_sola_linea(client: TestClient, socio_pedro, db_
     )
     assert r.status_code == 201
     n = _notifs(db_conn)[0]
-    detalle = n["detalle"]
-    assert detalle == "recibo"
-    assert "\n" not in detalle and "\t" not in detalle
-    assert detalle in n["texto"]
+    datos = json.loads(n["detalle"])
+    assert datos["tipo"] == "aporte"
+    assert datos["variables"][0] == "Pedro"
+    assert datos["variables"][3:] == ["$50.000", "$3.000", "$53.000"]
+    assert not any("\n" in v or "\t" in v for v in datos["variables"])
+    assert all(v in n["texto"] for v in datos["variables"])
+    assert "{{" not in n["texto"]
+
+
+def test_si_falla_el_mensaje_detallado_la_operacion_no_se_afecta(
+    client: TestClient, socio_pedro, db_conn, monkeypatch
+):
+    from coop_api import mensajes_recibo
+
+    def explota(*_a, **_k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(mensajes_recibo, "mensaje_aporte", explota)
+    r = client.post(
+        "/operaciones/aportes",
+        json={"recibi_de_id": socio_pedro, "aportes": [{"socio_id": socio_pedro, "monto": 50000}]},
+        headers=_idem(),
+    )
+    assert r.status_code == 201
+    n = _notifs(db_conn)[0]
+    assert n["detalle"] == "recibo" and "Aqui tienes tu recibo" in n["texto"]
 
 
 def test_aprobar_borradores_los_pasa_a_pendiente(client: TestClient, socio_pedro, db_conn):

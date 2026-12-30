@@ -97,3 +97,19 @@ def test_desde_entorno_whatsapp_se_lee_si_esta_presente(monkeypatch: pytest.Monk
 
     assert cfg.whatsapp_cloud_api_token == "meta-token"
     assert cfg.whatsapp_phone_number_id == "1234567890"
+
+
+def test_plantillas_de_recibo_por_tipo(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_env(monkeypatch)
+    monkeypatch.delenv("WHATSAPP_PLANTILLAS_RECIBO", raising=False)
+    assert Config.desde_entorno().whatsapp_plantillas_recibo == {}
+
+    monkeypatch.setenv("WHATSAPP_PLANTILLAS_RECIBO", " aporte:recibo_aporte, pago:recibo_pago,")
+    assert Config.desde_entorno().whatsapp_plantillas_recibo == {
+        "aporte": "recibo_aporte",
+        "pago": "recibo_pago",
+    }
+
+    monkeypatch.setenv("WHATSAPP_PLANTILLAS_RECIBO", "aportes:recibo_aporte")
+    with pytest.raises(ConfigError):
+        Config.desde_entorno()

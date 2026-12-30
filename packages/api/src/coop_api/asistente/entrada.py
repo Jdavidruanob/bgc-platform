@@ -145,8 +145,7 @@ def _parsear_tipo(msg: dict[str, Any], numero: str, tipo: Any) -> MensajeEntrant
         return MensajeEntrante(numero=numero, tipo="boton", boton_id=str(boton_id))
 
     if tipo == "button":
-        # Quick-reply de una plantilla con botones (no las usamos hoy, pero
-        # Meta puede mandarlas si alguna vez se combina con recordatorios).
+        # Botón de una plantilla: hoy, «Descargar PDF» de los recibos.
         boton = msg.get("button", {})
         payload_boton = boton.get("payload") if isinstance(boton, dict) else None
         if not payload_boton:

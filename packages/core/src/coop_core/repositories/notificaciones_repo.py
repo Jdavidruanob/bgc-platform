@@ -33,6 +33,21 @@ class NotificacionesRepository:
         )
         return int(cursor.fetchone()[0])
 
+    def find_by_id(self, notif_id: int) -> dict[str, Any] | None:
+        cursor = self._conn.cursor()
+        cursor.execute(
+            """
+            SELECT id, socio_id, numero_e164, estado, documento_tipo, documento_id
+            FROM notificaciones_whatsapp WHERE id = %s
+            """,
+            (notif_id,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            return None
+        cols = [d[0] for d in cursor.description]
+        return dict(zip(cols, row, strict=False))
+
     def find_borradores_por_documento(self, documento_tipo: str, documento_id: int) -> list[dict[str, Any]]:
         """Borradores (aún sin aprobar) de un documento, con el nombre del socio."""
         cursor = self._conn.cursor()

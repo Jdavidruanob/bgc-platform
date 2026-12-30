@@ -371,6 +371,13 @@ Registra aportes y pagos en un solo recibo.
 
 ---
 
+### `GET /recibos/{recibo_id}/imagen` y `GET /creditos/{letra_id}/liquidacion/imagen`
+
+El comprobante como `image/png`, sin los bordes blancos de la hoja, para mostrarlo directo en el
+chat de WhatsApp. `404` si no hay archivo.
+
+---
+
 ### `GET /recibos/numero/{numero}/eliminacion`
 
 Qué se desharía al eliminar ese recibo. No modifica nada. `numero` es el del año contable en curso; los de años anteriores responden 404 `RECIBO_NO_ENCONTRADO`.

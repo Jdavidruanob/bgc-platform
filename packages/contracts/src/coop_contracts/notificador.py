@@ -13,6 +13,17 @@ class ResultadoEnvio(BaseModel):
     mensaje_id: str | None = None  # wamid que devuelve Meta; permite cruzar con los `statuses` del webhook
 
 
+class PlantillaDetallada(BaseModel):
+    """Mensaje con los datos del comprobante: imagen en el encabezado, una
+    variable por dato y un botón para pedir el PDF. `tipo` dice cuál plantilla
+    de Meta usar; `variables` va en el orden de sus {{n}}."""
+
+    tipo: str  # "aporte" | "pago" | "combinado" | "retiro" | "credito"
+    variables: list[str]
+    imagen: bytes  # PNG del comprobante
+    boton_payload: str  # lo que Meta devuelve al webhook cuando tocan el botón
+
+
 class ParamsPlantilla(BaseModel):
     """Variables de la plantilla de utilidad aprobada por Meta.
 
@@ -24,8 +35,19 @@ class ParamsPlantilla(BaseModel):
     nombre: str  # {{1}} — nombre de pila del socio
     documento: str  # {{2}} — sustantivo genérico del documento adjunto: "recibo" o "liquidación"
 
+    # Versión con los datos del comprobante. None si no se pudo armar: se usa la
+    # plantilla sencilla (nombre + documento) con el PDF adjunto.
+    detallada: PlantillaDetallada | None = None
+
     def limpiar(self) -> ParamsPlantilla:
-        return ParamsPlantilla(nombre=_una_linea(self.nombre), documento=_una_linea(self.documento))
+        return ParamsPlantilla(
+            nombre=_una_linea(self.nombre),
+            documento=_una_linea(self.documento),
+            detallada=self.detallada
+            and self.detallada.model_copy(
+                update={"variables": [_una_linea(v) for v in self.detallada.variables]}
+            ),
+        )
 
 
 class ParamsRecordatorio(BaseModel):

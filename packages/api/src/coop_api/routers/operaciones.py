@@ -427,7 +427,7 @@ def registrar_combinado(
         saldo_caja_nuevo=resultado["nuevo_saldo_caja"],
     )
     recibos_wire.guardar_recibo_combinado(db, resultado, recibi_de, n_cobrables)
-    notificaciones_wire.notificar_combinado(db, resultado, recibi_de)
+    notificaciones_wire.notificar_combinado(db, resultado, recibi_de, n_cobrables)
     idem.store(db, idem_key, "POST /operaciones/combinados", payload_json, resp.model_dump())
     db.commit()
     return resp

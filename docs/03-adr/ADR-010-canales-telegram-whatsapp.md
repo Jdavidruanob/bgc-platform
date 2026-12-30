@@ -87,6 +87,27 @@ Deben estar redactadas en tono transaccional para evitar clasificación como mar
 | `recordatorio_cuota_proxima` | 5 días antes del vencimiento de una cuota | No |
 | `recordatorio_cuota_vencida` | Al día siguiente del vencimiento (y cada 7 días) | No |
 
+### Actualización 2026-12-29: plantillas con los datos del recibo
+
+El mensaje de un comprobante lleva ahora el recibo **como imagen** (WhatsApp no deja controlar la
+miniatura de un PDF y muchos socios no notaban que había un documento), sus datos en el texto y un
+botón «Descargar PDF».
+
+| Tipo | Plantilla en Meta | Documento |
+|------|-------------------|-----------|
+| `aporte` | `recibo_aporte` | Recibo |
+| `pago` | `recibo_pago` | Recibo |
+| `combinado` | `recibo_combinado` | Recibo |
+| `retiro` | `recibo_retiro` | Recibo |
+| `credito` | `liquidacion_credito` | Liquidación |
+
+- **Textos:** `coop_api/mensajes_recibo.py`. Deben ser idénticos a los registrados en Meta.
+- **Activación:** `WHATSAPP_PLANTILLAS_RECIBO` en el bot (`aporte:recibo_aporte,...`). Los tipos que
+  no estén ahí, y los que Meta rechace, salen con la plantilla sencilla (`WHATSAPP_PLANTILLA`).
+- **Botón:** trae `doc:<id de la notificación>`. El asistente solo manda el PDF si esa notificación
+  fue para ese número y el documento sigue siendo del mismo socio (los números de recibo se
+  reutilizan al borrar). Necesita el webhook del asistente activo (ver ADR-011).
+
 ## Cambios al modelo de datos
 
 ```sql

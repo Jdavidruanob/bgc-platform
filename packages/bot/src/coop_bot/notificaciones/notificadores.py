@@ -21,6 +21,7 @@ from coop_contracts.notificador import (
     Notificador,
     ParamsPlantilla,
     ParamsRecordatorio,
+    PlantillaDetallada,
     ResultadoEnvio,
 )
 
@@ -50,6 +51,7 @@ class CloudApiNotificador:
         plantilla: str | None = None,
         plantilla_idioma: str = "es",
         plantilla_recordatorio: str | None = None,
+        plantillas_recibo: dict[str, str] | None = None,
         timeout: float = 10.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
@@ -57,6 +59,7 @@ class CloudApiNotificador:
         self._plantilla = plantilla
         self._plantilla_idioma = plantilla_idioma
         self._plantilla_recordatorio = plantilla_recordatorio
+        self._plantillas_recibo = plantillas_recibo or {}
         self._client = httpx.Client(
             base_url=self._BASE_URL,
             timeout=timeout,
@@ -95,7 +98,18 @@ class CloudApiNotificador:
         en el encabezado, que es lo único que Meta permite para escribirle a un
         socio que no ha escrito en las últimas 24h. Si no, se manda como
         documento con texto libre (solo llega dentro de esa ventana de 24h).
+
+        Si hay una plantilla con los datos del recibo para esa operación se
+        intenta primero esa; si Meta la rechaza, se sigue con la sencilla.
         """
+        if plantilla is not None and plantilla.detallada is not None:
+            detallada = plantilla.limpiar().detallada
+            nombre_plantilla = self._plantillas_recibo.get(plantilla.detallada.tipo)
+            if detallada is not None and nombre_plantilla:
+                resultado = self._enviar_detallada(numero_e164, nombre_plantilla, detallada)
+                if resultado is not None:
+                    return resultado
+
         try:
             subida = self._client.post(
                 f"/{self._VERSION}/{self._phone_number_id}/media",
@@ -128,6 +142,64 @@ class CloudApiNotificador:
         except httpx.HTTPError as exc:
             return ResultadoEnvio(exitoso=False, canal="cloud_api", error=str(exc))
 
+        if respuesta.is_error:
+            return ResultadoEnvio(exitoso=False, canal="cloud_api", error=_extraer_error_meta(respuesta))
+        return _resultado_aceptado(respuesta, numero_e164)
+
+    def _enviar_detallada(
+        self, numero_e164: str, nombre_plantilla: str, params: PlantillaDetallada
+    ) -> ResultadoEnvio | None:
+        """Imagen del recibo + datos + botón. None si se puede intentar con la
+        plantilla sencilla sin riesgo de duplicar: falló la subida, o Meta
+        rechazó el mensaje (4xx). Ante un error de red o un 5xx al mandar el
+        mensaje no se sabe si salió, así que se reporta como fallo."""
+        try:
+            subida = self._client.post(
+                f"/{self._VERSION}/{self._phone_number_id}/media",
+                data={"messaging_product": "whatsapp", "type": "image/png"},
+                files={"file": ("recibo.png", params.imagen, "image/png")},
+            )
+        except httpx.HTTPError as exc:
+            logger.warning("No se pudo subir la imagen del recibo (%s); uso la plantilla sencilla", exc)
+            return None
+        media_id = None if subida.is_error else subida.json().get("id")
+        if not media_id:
+            logger.warning("Meta no aceptó la imagen del recibo; uso la plantilla sencilla")
+            return None
+
+        payload = {
+            "messaging_product": "whatsapp",
+            "to": numero_e164.removeprefix("+"),
+            "type": "template",
+            "template": {
+                "name": nombre_plantilla,
+                "language": {"code": self._plantilla_idioma},
+                "components": [
+                    {"type": "header", "parameters": [{"type": "image", "image": {"id": media_id}}]},
+                    {
+                        "type": "body",
+                        "parameters": [{"type": "text", "text": v} for v in params.variables],
+                    },
+                    {
+                        "type": "button",
+                        "sub_type": "quick_reply",
+                        "index": "0",
+                        "parameters": [{"type": "payload", "payload": params.boton_payload}],
+                    },
+                ],
+            },
+        }
+        try:
+            respuesta = self._client.post(f"/{self._VERSION}/{self._phone_number_id}/messages", json=payload)
+        except httpx.HTTPError as exc:
+            return ResultadoEnvio(exitoso=False, canal="cloud_api", error=str(exc))
+        if respuesta.is_client_error:
+            logger.warning(
+                "Meta rechazó la plantilla %s (%s); uso la sencilla",
+                nombre_plantilla,
+                _extraer_error_meta(respuesta),
+            )
+            return None
         if respuesta.is_error:
             return ResultadoEnvio(exitoso=False, canal="cloud_api", error=_extraer_error_meta(respuesta))
         return _resultado_aceptado(respuesta, numero_e164)
@@ -297,13 +369,15 @@ def construir_notificador(config: Config) -> Notificador:
             plantilla=config.whatsapp_plantilla,
             plantilla_idioma=config.whatsapp_plantilla_idioma,
             plantilla_recordatorio=config.whatsapp_plantilla_recordatorio,
+            plantillas_recibo=config.whatsapp_plantillas_recibo,
         )
         logger.info(
             "Notificador WhatsApp: Cloud API + fallback wa.me "
-            "(phone_number_id=%s, plantilla=%s, plantilla_recordatorio=%s)",
+            "(phone_number_id=%s, plantilla=%s, plantilla_recordatorio=%s, plantillas_recibo=%s)",
             config.whatsapp_phone_number_id,
             config.whatsapp_plantilla or "(ninguna, texto libre)",
             config.whatsapp_plantilla_recordatorio or "(ninguna, texto libre)",
+            config.whatsapp_plantillas_recibo or "(ninguna, uso la sencilla)",
         )
         return NotificadorConFallback(primario, fallback)
     logger.warning(

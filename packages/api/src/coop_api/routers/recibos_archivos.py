@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, Response
 
 from coop_api.deps import AuthDep, DbDep
 from coop_api.errors import not_found
+from coop_api.recibos.imagen import pdf_a_png
 from coop_api.recibos.pdf_converter import PdfConversionError, xlsx_a_pdf
 from coop_api.recibos.repositorio import RecibosArchivosRepository
 
@@ -65,31 +66,48 @@ def vista_eliminar_recibo(numero: int, db: DbDep, _auth: AuthDep) -> VistaElimin
     )
 
 
-@router.get("/{recibo_id}/pdf", response_model=None)
-def descargar_pdf(recibo_id: int, db: DbDep, _auth: AuthDep) -> Response | JSONResponse:
+def _obtener_pdf(recibo_id: int, db: DbDep) -> bytes | JSONResponse:
     repo = RecibosArchivosRepository(db)
     pdf = repo.obtener_pdf(recibo_id)
-    if pdf is None:
-        # Los recibos creados desde la app de escritorio guardan solo el Excel:
-        # el PDF se genera la primera vez que alguien lo pide y se guarda.
-        xlsx = repo.obtener_xlsx(recibo_id)
-        if xlsx is None:
-            return not_found("RECIBO_NO_ENCONTRADO", f"No hay archivo PDF para el recibo {recibo_id}.")
-        try:
-            pdf = xlsx_a_pdf(xlsx)
-        except PdfConversionError:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": {
-                        "codigo": "PDF_NO_DISPONIBLE",
-                        "mensaje": f"No se pudo generar el PDF del recibo {recibo_id}.",
-                        "detalle": None,
-                    }
-                },
-            )
-        repo.guardar_pdf(recibo_id, pdf)
-        db.commit()
+    if pdf is not None:
+        return pdf
+    # Los recibos creados desde la app de escritorio guardan solo el Excel:
+    # el PDF se genera la primera vez que alguien lo pide y se guarda.
+    xlsx = repo.obtener_xlsx(recibo_id)
+    if xlsx is None:
+        return not_found("RECIBO_NO_ENCONTRADO", f"No hay archivo PDF para el recibo {recibo_id}.")
+    try:
+        pdf = xlsx_a_pdf(xlsx)
+    except PdfConversionError:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": {
+                    "codigo": "PDF_NO_DISPONIBLE",
+                    "mensaje": f"No se pudo generar el PDF del recibo {recibo_id}.",
+                    "detalle": None,
+                }
+            },
+        )
+    repo.guardar_pdf(recibo_id, pdf)
+    db.commit()
+    return pdf
+
+
+@router.get("/{recibo_id}/imagen", response_model=None)
+def descargar_imagen(recibo_id: int, db: DbDep, _auth: AuthDep) -> Response | JSONResponse:
+    """El recibo como PNG, para mostrarlo directo en el chat de WhatsApp."""
+    pdf = _obtener_pdf(recibo_id, db)
+    if isinstance(pdf, JSONResponse):
+        return pdf
+    return Response(content=pdf_a_png(pdf), media_type="image/png")
+
+
+@router.get("/{recibo_id}/pdf", response_model=None)
+def descargar_pdf(recibo_id: int, db: DbDep, _auth: AuthDep) -> Response | JSONResponse:
+    pdf = _obtener_pdf(recibo_id, db)
+    if isinstance(pdf, JSONResponse):
+        return pdf
     return Response(
         content=pdf,
         media_type="application/pdf",

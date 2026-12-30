@@ -21,7 +21,7 @@ from coop_core.utils.fecha import get_hoy
 from coop_core.utils.formato import format_miles_colombian_int
 from fastapi import BackgroundTasks
 
-from coop_api.asistente import consultas, copy
+from coop_api.asistente import comprobante, consultas, copy
 from coop_api.asistente.entrada import MensajeEntrante
 from coop_api.asistente.liquidacion import (
     ErrorLiquidacion,
@@ -64,6 +64,14 @@ def _atender_boton(
     hoy: date,
 ) -> None:
     socio_id = int(socio["id"])
+
+    if boton_id.startswith(comprobante.PREFIJO):
+        documento = comprobante.buscar(db, boton_id, numero_meta)
+        if documento is None:
+            cliente.enviar_texto(numero_meta, copy.comprobante_no_encontrado())
+            return
+        background.add_task(comprobante.enviar, cliente, numero_meta, documento)
+        return
 
     if boton_id == "menu:aportes":
         saldo_fmt = format_miles_colombian_int(int(socio.get("saldo") or 0))

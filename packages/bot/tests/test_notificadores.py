@@ -8,7 +8,12 @@ from coop_bot.notificaciones.notificadores import (
     WaMeLinkNotificador,
     construir_notificador,
 )
-from coop_contracts.notificador import ParamsPlantilla, ParamsRecordatorio, ResultadoEnvio
+from coop_contracts.notificador import (
+    ParamsPlantilla,
+    ParamsRecordatorio,
+    PlantillaDetallada,
+    ResultadoEnvio,
+)
 
 
 def _config(**overrides: object) -> Config:
@@ -359,3 +364,73 @@ def test_construir_notificador_sin_credenciales_meta_usa_solo_wa_me() -> None:
 def test_construir_notificador_con_credenciales_meta_usa_fallback_compuesto() -> None:
     notificador = construir_notificador(_config(whatsapp_cloud_api_token="t", whatsapp_phone_number_id="1"))
     assert isinstance(notificador, NotificadorConFallback)
+
+
+# ── Plantilla con los datos del recibo ───────────────────────────────────────
+
+
+def _enviar_detallada(
+    respuestas_mensaje: list[int | None], *, subida_imagen: int = 200, tipo: str = "aporte"
+) -> tuple[ResultadoEnvio, list[dict]]:
+    """Manda un recibo con plantilla detallada. `respuestas_mensaje` es el
+    código que devuelve Meta a cada POST /messages (None = error de red)."""
+    payloads: list[dict] = []
+    pendientes = list(respuestas_mensaje)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/media"):
+            es_imagen = b"image/png" in request.content
+            return httpx.Response(
+                subida_imagen if es_imagen else 200, json={"id": "img" if es_imagen else "pdf"}
+            )
+        payloads.append(json.loads(request.read()))
+        codigo = pendientes.pop(0)
+        if codigo is None:
+            raise httpx.ReadTimeout("boom", request=request)
+        return httpx.Response(codigo, json={"messages": [{"id": "wamid.9"}]} if codigo == 200 else {})
+
+    notificador = CloudApiNotificador(
+        token="t",
+        phone_number_id="1",
+        plantilla="comprobante_operacion",
+        plantillas_recibo={"aporte": "recibo_aporte"},
+        transport=httpx.MockTransport(handler),
+    )
+    detallada = PlantillaDetallada(
+        tipo=tipo, variables=["Pedro", "27\n28"], imagen=b"png", boton_payload="doc:5"
+    )
+    params = ParamsPlantilla(nombre="Pedro", documento="recibo", detallada=detallada)
+    return notificador.enviar_documento("+573112223344", "texto", b"%PDF", "a.pdf", params), payloads
+
+
+def test_recibo_detallado_manda_imagen_datos_y_boton() -> None:
+    resultado, payloads = _enviar_detallada([200])
+
+    assert resultado.exitoso is True and resultado.mensaje_id == "wamid.9"
+    (payload,) = payloads
+    assert payload["template"]["name"] == "recibo_aporte"
+    encabezado, cuerpo, boton = payload["template"]["components"]
+    assert encabezado["parameters"] == [{"type": "image", "image": {"id": "img"}}]
+    assert [p["text"] for p in cuerpo["parameters"]] == ["Pedro", "27 28"]
+    assert boton["parameters"] == [{"type": "payload", "payload": "doc:5"}]
+
+
+def test_recibo_detallado_rechazado_usa_la_plantilla_sencilla() -> None:
+    resultado, payloads = _enviar_detallada([404, 200])
+
+    assert resultado.exitoso is True
+    assert [p["template"]["name"] for p in payloads] == ["recibo_aporte", "comprobante_operacion"]
+
+
+def test_recibo_detallado_sin_imagen_o_sin_plantilla_usa_la_sencilla() -> None:
+    for kwargs in ({"subida_imagen": 400}, {"tipo": "retiro"}):
+        resultado, payloads = _enviar_detallada([200], **kwargs)  # type: ignore[arg-type]  # kwargs mixtos
+        assert resultado.exitoso is True
+        assert [p["template"]["name"] for p in payloads] == ["comprobante_operacion"]
+
+
+def test_recibo_detallado_con_resultado_dudoso_no_se_manda_dos_veces() -> None:
+    """Con un error de red o un 5xx el mensaje pudo haber salido."""
+    for codigo in (None, 500):
+        resultado, payloads = _enviar_detallada([codigo])
+        assert resultado.exitoso is False and len(payloads) == 1
