@@ -44,6 +44,9 @@ def xlsx_a_pdf(xlsx_bytes: bytes) -> bytes:
                 [
                     soffice,
                     "--headless",
+                    # Perfil propio: dos LibreOffice con el mismo perfil a la vez
+                    # chocan y uno de los dos recibos falla.
+                    f"-env:UserInstallation={(tmp_path / 'perfil').as_uri()}",
                     "--convert-to",
                     "pdf",
                     "--outdir",
