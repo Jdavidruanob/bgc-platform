@@ -37,6 +37,7 @@ from coop_bot.dialogo.estados import (
     SesionDialogo,
 )
 from coop_bot.dialogo.lenguaje import es_agradecimiento, es_saludo
+from coop_bot.hoja import para_imprimir
 from coop_bot.impresora import ImpresionError, Impresora
 from coop_bot.nlu.llm_client import LlmClient
 from coop_bot.nlu.vocabulario import Vocabulario
@@ -358,7 +359,7 @@ async def _atender_impresion(context: ContextTypes.DEFAULT_TYPE, mensaje: Messag
     try:
         archivo = await context.bot.get_file(documento.file_id)
         pdf = bytes(await archivo.download_as_bytearray())
-        await impresora.imprimir(pdf, nombre)
+        await impresora.imprimir(para_imprimir(pdf), nombre)
     except (ImpresionError, TelegramError) as exc:
         texto = exc.mensaje if isinstance(exc, ImpresionError) else "No pude leer el PDF para imprimirlo."
         await _poner_botones(context, chat_id, mensaje_id, _teclado_imprimir(vez))

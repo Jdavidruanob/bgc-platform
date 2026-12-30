@@ -216,6 +216,7 @@ El bot puede mandar un PDF a la impresora de la cooperativa sin un computador pr
 
 - Se activa con `IMPRESION_URL` e `IMPRESION_CLAVE`. Sin ellas no aparece nada de impresión.
 - Cada PDF lleva debajo un botón «Imprimir»: un toque lo manda. Un doble toque no repite la hoja. Después de una operación va primero el recibo y de último la pregunta de WhatsApp.
+- El PDF del recibo tiene la página del tamaño del recibo (se ve completo en el celular). Al imprimir, el bot lo pone en una carta vertical, en la mitad de arriba (`coop_bot.hoja`, con `pypdf`): caben dos por hoja.
 - En Epson Connect (Email Print > Print Settings) hay que desmarcar «Print Sender's Information» y «Print Email Body»; si no, sale una hoja de más con los datos del correo.
 - No se reintenta solo, para no repetir hojas. El bot sabe que el correo salió, no que el papel se imprimió.
 - Las confirmaciones de sí/no llevan botones; escribir o decir la respuesta sigue funcionando. Un botón solo vale para la última pregunta: uno viejo no puede confirmar otra operación.

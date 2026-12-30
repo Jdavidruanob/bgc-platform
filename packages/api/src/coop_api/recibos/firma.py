@@ -28,6 +28,7 @@ from PIL import Image, ImageOps
 
 from coop_api.recibos.pdf_converter import xlsx_a_pdf
 from coop_api.recibos.pdfium import candado
+from coop_api.recibos.recorte import recortar
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +44,8 @@ _ANCHO_PNG = 650  # nítido al imprimir y dentro de los 32 KB por variable de Ra
 
 
 def recibo_a_pdf(xlsx: bytes) -> bytes:
-    """PDF de un recibo, firmado si hay firma configurada."""
-    return firmar(xlsx_a_pdf(xlsx))
+    """PDF de un recibo: del tamaño del recibo y firmado si hay firma configurada."""
+    return recortar(firmar(xlsx_a_pdf(xlsx)))
 
 
 def firmar(pdf: bytes) -> bytes:

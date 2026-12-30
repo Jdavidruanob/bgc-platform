@@ -103,7 +103,15 @@ class DatosLiquidacion:
 
 def _abrir_plantilla(subruta: str) -> Any:
     with resources.as_file(resources.files("coop_api.recibos.templates").joinpath(subruta)) as p:
-        return load_workbook(p)
+        wb = load_workbook(p)
+    # Alguna plantilla trae otras hojas con recibos viejos de otros socios, y
+    # saldrían en el PDF.
+    activa = wb.active
+    for hoja in wb.worksheets:
+        if hoja is not activa:
+            wb.remove(hoja)
+    wb.active = 0
+    return wb
 
 
 def _cabecera_estandar(ws: Any, recibo_id: int, fecha: date, recibi_de: SocioBasico) -> None:
@@ -133,6 +141,12 @@ def _configurar_pagina(ws: Any, *, horizontal: bool = False, tamano_carta: bool 
     ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
 
 
+def _una_sola_hoja(ws: Any) -> None:
+    """Los recibos largos (muchos aportes y cuotas) se partían en dos hojas."""
+    _forzar_horizontal(ws)
+    ws.page_setup.fitToHeight = 1
+
+
 def _forzar_horizontal(ws: Any) -> None:
     """Orientación horizontal + ajuste a una página de ancho + tamaño carta."""
     _configurar_pagina(ws, horizontal=True)
@@ -158,6 +172,7 @@ def generar_xlsx_aporte(datos: DatosRecibo) -> bytes:
 
     wb = _abrir_plantilla(f"recibo_template_aporte/recibo_template_aporte{n}.xlsx")
     ws = wb.active
+    _una_sola_hoja(ws)
     _cabecera_estandar(ws, datos.numero_visible, datos.fecha, datos.recibi_de)
 
     total = 0
@@ -192,6 +207,7 @@ def generar_xlsx_pago(datos: DatosRecibo) -> bytes:
 
     wb = _abrir_plantilla(f"recibo_template_pago/recibo_template_pago{n}.xlsx")
     ws = wb.active
+    _una_sola_hoja(ws)
     _cabecera_estandar(ws, datos.numero_visible, datos.fecha, datos.recibi_de)
 
     total_capital_interes = 0
@@ -263,6 +279,7 @@ def generar_xlsx_devolucion_total(datos: DatosRecibo) -> bytes:
     # Plantilla vertical y compacta: tamaño carta y ajuste a una página para que
     # no se corte al convertir a PDF.
     _configurar_pagina(ws, horizontal=False, tamano_carta=True)
+    ws.page_setup.fitToHeight = 1
 
     return _guardar(wb)
 
@@ -274,8 +291,13 @@ def generar_xlsx_combinado(datos: DatosRecibo) -> bytes:
     if x == 0 or y == 0:
         raise ValueError("Recibo combinado necesita al menos un aporte y un pago")
 
-    wb = _abrir_plantilla(f"recibo_template_combinado/recibo_template_combinado{x}_{y}.xlsx")
+    # Falta la plantilla de 3 aportes y 6 pagos: se usa la de 4 sin su última fila.
+    filas_aportes = 4 if (x, y) == (3, 6) else x
+    wb = _abrir_plantilla(f"recibo_template_combinado/recibo_template_combinado{filas_aportes}_{y}.xlsx")
     ws = wb.active
+    _una_sola_hoja(ws)
+    if filas_aportes != x:
+        ws.row_dimensions[_START_ROW + x].hidden = True
     _cabecera_estandar(ws, datos.numero_visible, datos.fecha, datos.recibi_de)
 
     # Sección aportes
@@ -289,7 +311,7 @@ def generar_xlsx_combinado(datos: DatosRecibo) -> bytes:
         ws[f"J{row}"] = format_miles_colombian_int(aporte.saldo_nuevo)
         total_aportes += aporte.monto
 
-    row_total_aportes = _START_ROW + x
+    row_total_aportes = _START_ROW + filas_aportes
     ws[f"H{row_total_aportes}"] = format_miles_colombian_int(total_aportes)
 
     # Sección créditos (arranca 3 filas después del total de aportes)
