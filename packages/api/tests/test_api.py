@@ -426,7 +426,7 @@ def test_pdf_de_recibo_sin_pdf_lo_genera_y_lo_guarda(client: TestClient, db_conn
         llamadas.append(xlsx)
         return b"%PDF-1.4 generado"
 
-    monkeypatch.setattr("coop_api.routers.recibos_archivos.xlsx_a_pdf", _convertir)
+    monkeypatch.setattr("coop_api.routers.recibos_archivos.recibo_a_pdf", _convertir)
     _guardar_recibo_solo_xlsx(db_conn, 501, socio_pedro)
 
     r = client.get("/recibos/501/pdf", headers=AUTH)
@@ -445,7 +445,7 @@ def test_pdf_de_recibo_sin_pdf_ni_libreoffice_da_503(client: TestClient, db_conn
     def _falla(_xlsx: bytes) -> bytes:
         raise PdfConversionError("sin soffice")
 
-    monkeypatch.setattr("coop_api.routers.recibos_archivos.xlsx_a_pdf", _falla)
+    monkeypatch.setattr("coop_api.routers.recibos_archivos.recibo_a_pdf", _falla)
     _guardar_recibo_solo_xlsx(db_conn, 502, socio_pedro)
 
     r = client.get("/recibos/502/pdf", headers=AUTH)

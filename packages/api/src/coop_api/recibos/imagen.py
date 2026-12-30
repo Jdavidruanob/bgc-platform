@@ -8,10 +8,11 @@ a un botón de distancia.
 from __future__ import annotations
 
 import io
-import threading
 
 import pypdfium2 as pdfium  # type: ignore[import-untyped]  # la librería no publica tipos
 from PIL import Image, ImageChops
+
+from coop_api.recibos.pdfium import candado
 
 _ESCALA = 200 / 72  # 200 ppp: se lee bien al ampliar y pesa ~70 kB
 _MARGEN = 30
@@ -19,13 +20,9 @@ _MARGEN = 30
 # se rellena a los lados para que el recibo se vea completo.
 _PROPORCION_MINIMA = 1.91
 
-# PDFium no admite llamadas desde varios hilos a la vez, y FastAPI atiende los
-# endpoints síncronos en un pool de hilos.
-_candado = threading.Lock()
-
 
 def pdf_a_png(pdf: bytes) -> bytes:
-    with _candado:
+    with candado:
         documento = pdfium.PdfDocument(pdf)
         try:
             pagina = documento[0].render(scale=_ESCALA).to_pil().convert("RGB")

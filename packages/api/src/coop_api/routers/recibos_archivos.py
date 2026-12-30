@@ -11,8 +11,9 @@ from fastapi.responses import JSONResponse, Response
 
 from coop_api.deps import AuthDep, DbDep
 from coop_api.errors import not_found
+from coop_api.recibos.firma import recibo_a_pdf
 from coop_api.recibos.imagen import pdf_a_png
-from coop_api.recibos.pdf_converter import PdfConversionError, xlsx_a_pdf
+from coop_api.recibos.pdf_converter import PdfConversionError
 from coop_api.recibos.repositorio import RecibosArchivosRepository
 
 router = APIRouter(prefix="/recibos", tags=["recibos"])
@@ -77,7 +78,7 @@ def _obtener_pdf(recibo_id: int, db: DbDep) -> bytes | JSONResponse:
     if xlsx is None:
         return not_found("RECIBO_NO_ENCONTRADO", f"No hay archivo PDF para el recibo {recibo_id}.")
     try:
-        pdf = xlsx_a_pdf(xlsx)
+        pdf = recibo_a_pdf(xlsx)
     except PdfConversionError:
         return JSONResponse(
             status_code=503,

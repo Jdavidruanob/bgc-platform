@@ -19,6 +19,7 @@ from coop_core.repositories.creditos_repo import CreditosRepository
 from coop_core.utils.numeracion import numero_de_recibo
 
 from coop_api.recibos import generador
+from coop_api.recibos.firma import recibo_a_pdf
 from coop_api.recibos.generador import (
     CuotaLiquidacion,
     DatosLiquidacion,
@@ -98,7 +99,7 @@ def _persistir(db: DbConnection, recibo_id: int, tipo: TipoRecibo, xlsx: bytes) 
         logger.warning("soffice no disponible; se salta la persistencia del recibo %s", recibo_id)
         return
     try:
-        pdf = xlsx_a_pdf(xlsx)
+        pdf = recibo_a_pdf(xlsx)
     except PdfConversionError:
         logger.exception("Fallo al convertir xlsx a PDF para el recibo %s", recibo_id)
         raise

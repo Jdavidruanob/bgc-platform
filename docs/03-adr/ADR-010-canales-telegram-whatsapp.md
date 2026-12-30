@@ -97,6 +97,7 @@ botón «Descargar PDF».
 |------|-------------------|-----------|
 | `aporte` | `recibo_aporte` | Recibo |
 | `pago` | `recibo_pago` | Recibo |
+| `pago_varios` (más de una letra) | `recibo_pago_varios` | Recibo |
 | `combinado` | `recibo_combinado` | Recibo |
 | `retiro` | `recibo_retiro` | Recibo |
 | `credito` | `liquidacion_credito` | Liquidación |
@@ -107,6 +108,12 @@ botón «Descargar PDF».
 - **Botón:** trae `doc:<id de la notificación>`. El asistente solo manda el PDF si esa notificación
   fue para ese número y el documento sigue siendo del mismo socio (los números de recibo se
   reutilizan al borrar). Necesita el webhook del asistente activo (ver ADR-011).
+
+### Firma del tesorero
+
+Los recibos de aporte, pago y combinado salen firmados si la API tiene `FIRMA_TESORERO_PNG` (PNG
+transparente en base64). **La firma nunca se sube al repositorio, que es público.** Se estampa solo
+en el PDF, no en el Excel. Cómo preparar el valor: `coop_api/recibos/firma.py`.
 
 ## Cambios al modelo de datos
 

@@ -60,20 +60,25 @@ def test_pago_dice_letra_cuota_y_total_con_mora() -> None:
     assert msg.variables == ("$118.000", "letra 442, cuota 5 de 12", "401")
 
 
-def test_pago_de_varias_letras_y_abono() -> None:
-    msg = m.mensaje_pago(401, [_pago(442, 5, 7), _pago(450, "ABONO", "ABONO")])
-    assert "por la letra 442, cuotas 5 a 7 de 12 y la letra 450, abono a capital." in msg.texto("Jose")
+def test_pago_de_varias_letras_va_en_lista() -> None:
+    pagos = [_pago(442, 5, 7), _pago(450, "ABONO", "ABONO")]
+    assert "• Total: *$232.000*\n• Letras: 442 (cuotas 5-7/12), 450 (abono)\n" in (
+        m.mensaje_pago(401, pagos).texto("Jose")
+    )
+    muchas = m.mensaje_pago(401, [_pago(n, 1, 1) for n in range(440, 446)])
+    assert muchas.variables[1] == "440, 441, 442, 443, 444, 445"
 
 
 def test_combinado_separa_aporte_y_pago() -> None:
     msg = m.mensaje_combinado(401, [_aporte("JOSE", 50000)], [_pago(442, 5, 5)])
-    assert msg.variables == ("$50.000", "$116.000", "letra 442, cuota 5 de 12", "401")
+    assert msg.variables == ("$50.000", "$116.000", "442 (cuota 5/12)", "401")
 
 
 def test_cantidad_de_variables_coincide_con_cada_plantilla() -> None:
     mensajes = [
         m.mensaje_aporte(1, [_aporte("JOSE", 1)]),
         m.mensaje_pago(1, [_pago(1, 1, 1)]),
+        m.mensaje_pago(1, [_pago(1, 1, 1), _pago(2, 1, 1)]),
         m.mensaje_combinado(1, [_aporte("JOSE", 1)], [_pago(1, 1, 1)]),
         m.mensaje_retiro(1, 1),
         m.mensaje_credito(1, 1, 1),

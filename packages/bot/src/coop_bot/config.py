@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
-TIPOS_RECIBO = ("aporte", "pago", "combinado", "retiro", "credito")
+TIPOS_RECIBO = ("aporte", "pago", "pago_varios", "combinado", "retiro", "credito")
 
 
 class ConfigError(Exception):
