@@ -46,6 +46,10 @@ class Config:
     # manda la sencilla (`whatsapp_plantilla`), así que se pueden ir activando a
     # medida que Meta las aprueba.
     whatsapp_plantillas_recibo: dict[str, str] = field(default_factory=dict)
+    # Script que manda el PDF a la impresora (ver coop_bot.impresora). Sin estas
+    # dos, los documentos salen sin el botón de imprimir.
+    impresion_url: str | None = None
+    impresion_clave: str | None = None
 
     @property
     def telegram_operador_chat_id(self) -> int:
@@ -75,6 +79,8 @@ class Config:
             whatsapp_plantilla_idioma=os.environ.get("WHATSAPP_PLANTILLA_IDIOMA") or "es",
             whatsapp_plantilla_recordatorio=os.environ.get("WHATSAPP_PLANTILLA_RECORDATORIO") or None,
             whatsapp_plantillas_recibo=cls._leer_plantillas_recibo(),
+            impresion_url=os.environ.get("IMPRESION_URL") or None,
+            impresion_clave=os.environ.get("IMPRESION_CLAVE") or None,
         )
 
     @staticmethod

@@ -209,3 +209,14 @@ El job usa `notif_prev_enviada` y `notif_venc_enviada` de la tabla `liquidacione
 - Dos canales = dos configuraciones de deploy.
 - Riesgo de que Meta restrinja la cuenta sin verificar (mitigado por fallback).
 - Los socios sin `whatsapp_e164` registrado no reciben notificaciones automáticas.
+
+## Actualización 2026-12-30: imprimir recibos y botones en Telegram
+
+El bot puede mandar un PDF a la impresora de la cooperativa sin un computador prendido. La impresora imprime lo que le llega a su correo (Epson Connect). Como Railway bloquea SMTP, el bot entrega el PDF por HTTPS a un script de Google (`packages/bot/scripts/impresora.gs`), que lo reenvía por correo.
+
+- Se activa con `IMPRESION_URL` e `IMPRESION_CLAVE`. Sin ellas no aparece nada de impresión.
+- Después de una operación: primero el recibo, luego «¿Lo imprimo?» y de último la pregunta de WhatsApp. Cada PDF conserva además un botón para imprimirlo después. **Siempre se confirma antes de imprimir.**
+- No se reintenta solo, para no repetir hojas. El bot sabe que el correo salió, no que el papel se imprimió.
+- Las confirmaciones de sí/no llevan botones; escribir o decir la respuesta sigue funcionando. Un botón solo vale para la última pregunta: uno viejo no puede confirmar otra operación.
+
+**Por qué el script y no un servicio de correo:** no exige dominio propio ni otra cuenta, y el correo sale de un remitente que la impresora ya acepta.

@@ -33,7 +33,7 @@ async def test_flujo_completo_aporte_multiple(api_client: ApiClient) -> None:
     respuesta_final = await maquina.recibir_confirmacion("confirmo")
     # Tras entregar el comprobante al admin, pregunta si enviarlo al socio por WhatsApp.
     assert maquina.sesion.estado == EstadoDialogo.ESPERANDO_CONFIRMACION_WPP
-    assert "WhatsApp" in respuesta_final.texto
+    assert respuesta_final.pregunta is not None and "WhatsApp" in respuesta_final.pregunta
     assert respuesta_final.documento_pdf is not None
     assert respuesta_final.nombre_documento is not None
 

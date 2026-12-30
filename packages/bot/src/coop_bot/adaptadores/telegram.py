@@ -12,12 +12,19 @@ import io
 import json
 import logging
 from datetime import time, timedelta, timezone
-from typing import cast
+from typing import Any, cast
 
 from coop_contracts.notificador import Notificador
-from telegram import InputFile, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Message, Update
 from telegram.error import TelegramError
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
 
 from coop_bot import entorno
 from coop_bot.api.cliente import ApiClient, ApiError
@@ -30,6 +37,7 @@ from coop_bot.dialogo.estados import (
     SesionDialogo,
 )
 from coop_bot.dialogo.lenguaje import es_agradecimiento, es_saludo
+from coop_bot.impresora import ImpresionError, Impresora
 from coop_bot.nlu.llm_client import LlmClient
 from coop_bot.nlu.vocabulario import Vocabulario
 from coop_bot.nlu.whisper_client import WhisperClient
@@ -40,6 +48,17 @@ from coop_bot.notificaciones.redactor import redactar
 logger = logging.getLogger(__name__)
 
 _CLAVE_SESION = "sesion"
+# Mensaje de la última pregunta de sí/no: sus botones son los únicos que valen.
+_CLAVE_PREGUNTA = "mensaje_pregunta"
+# PDF a los que se les tocó «Imprimir» y falta confirmar.
+_CLAVE_IMPRIMIR = "por_imprimir"
+
+# Lo que mandan los botones. Los de sí/no se tratan como si se hubiera escrito.
+_BOTON_SI = "pregunta:si"
+_BOTON_NO = "pregunta:no"
+_BOTON_IMPRIMIR = "imprimir"
+_BOTON_IMPRIMIR_SI = "imprimir:si"
+_BOTON_IMPRIMIR_NO = "imprimir:no"
 _INTERVALO_NOTIFICACIONES_SEGUNDOS = 60
 # Colombia no tiene horario de verano: UTC-5 fijo todo el año.
 _HORA_RECORDATORIOS_MORA = time(hour=9, minute=0, tzinfo=timezone(timedelta(hours=-5)))
@@ -70,6 +89,7 @@ def _mensaje_bienvenida(update: Update) -> str:
 def registrar_handlers(application: Application) -> None:
     application.add_handler(CommandHandler("start", on_start))
     application.add_handler(CommandHandler("cancelar", on_cancelar))
+    application.add_handler(CallbackQueryHandler(on_boton))
     application.add_handler(MessageHandler(filters.VOICE, on_voice))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
 
@@ -290,6 +310,87 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await _procesar_texto_entrante(update, context, update.message.text)
 
 
+async def on_boton(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    consulta = update.callback_query
+    if consulta is None:
+        return
+    if not _es_operador(update, context):
+        await consulta.answer()
+        return
+    mensaje = consulta.message
+    if not isinstance(mensaje, Message):
+        await consulta.answer("Ese mensaje es muy viejo. Pídemelo de nuevo.", show_alert=True)
+        return
+
+    if consulta.data in (_BOTON_SI, _BOTON_NO):
+        sesion = _obtener_sesion(context, _chat_id(update))
+        # Un botón viejo no puede confirmar una operación distinta a la que muestra.
+        vigente = _datos_chat(context).get(_CLAVE_PREGUNTA) == mensaje.message_id
+        if not vigente or _teclado_pregunta(sesion) is None:
+            await consulta.answer("Esa pregunta ya no está activa.", show_alert=True)
+            await _poner_botones(context, mensaje.chat.id, mensaje.message_id, None)
+            return
+        await consulta.answer()
+        await _quitar_botones_pregunta(context, mensaje.chat.id)
+        await _procesar_texto_entrante(update, context, "sí" if consulta.data == _BOTON_SI else "no")
+        return
+
+    await consulta.answer()
+    if consulta.data in (_BOTON_IMPRIMIR, _BOTON_IMPRIMIR_SI, _BOTON_IMPRIMIR_NO):
+        await _atender_impresion(context, mensaje, consulta.data)
+
+
+async def _atender_impresion(context: ContextTypes.DEFAULT_TYPE, mensaje: Message, boton: str) -> None:
+    """Pregunta antes de imprimir y manda el mismo PDF que está en el chat.
+
+    Los botones pueden estar debajo del PDF o en el «¿Lo imprimo?» que se manda
+    después de una operación, como respuesta al PDF."""
+    impresora = _impresora(context)
+    chat_id, mensaje_id = mensaje.chat.id, mensaje.message_id
+    en_pregunta = mensaje.document is None and mensaje.reply_to_message is not None
+    documento = mensaje.document
+    if documento is None and mensaje.reply_to_message is not None:
+        documento = mensaje.reply_to_message.document
+    if impresora is None or documento is None:
+        await _poner_botones(context, chat_id, mensaje_id, None)
+        return
+
+    # En la pregunta, los botones se van al responder: el PDF conserva el suyo.
+    al_terminar = None if en_pregunta else _teclado_imprimir("Imprimir otra vez")
+    sin_imprimir = None if en_pregunta else _teclado_imprimir("Imprimir")
+    por_imprimir = _por_imprimir(context)
+    # Sin una pregunta pendiente (un doble toque, o el bot se reinició) se vuelve
+    # a preguntar en vez de imprimir: así nunca salen dos hojas por accidente.
+    if boton == _BOTON_IMPRIMIR or (boton == _BOTON_IMPRIMIR_SI and mensaje_id not in por_imprimir):
+        por_imprimir.add(mensaje_id)
+        await _poner_botones(context, chat_id, mensaje_id, _TECLADO_CONFIRMAR_IMPRESION)
+        return
+
+    por_imprimir.discard(mensaje_id)
+    if boton == _BOTON_IMPRIMIR_NO:
+        await _poner_botones(context, chat_id, mensaje_id, sin_imprimir)
+        return
+
+    await _poner_botones(context, chat_id, mensaje_id, None)
+    nombre = documento.file_name or "documento.pdf"
+    try:
+        archivo = await context.bot.get_file(documento.file_id)
+        pdf = bytes(await archivo.download_as_bytearray())
+        await impresora.imprimir(pdf, nombre)
+    except (ImpresionError, TelegramError) as exc:
+        texto = exc.mensaje if isinstance(exc, ImpresionError) else "No pude leer el PDF para imprimirlo."
+        await _poner_botones(context, chat_id, mensaje_id, sin_imprimir)
+        await enviar_texto(context, chat_id, texto)
+        return
+    await _poner_botones(context, chat_id, mensaje_id, al_terminar)
+    await enviar_texto(
+        context,
+        chat_id,
+        f"Listo, mandé a imprimir {nombre}. Si la impresora está apagada, sale cuando la prendas "
+        "(tienes hasta 72 horas).",
+    )
+
+
 # ── Orquestación ─────────────────────────────────────────────────────────────
 
 
@@ -331,15 +432,49 @@ async def _procesar_texto_entrante(update: Update, context: ContextTypes.DEFAULT
 
 
 async def _responder(context: ContextTypes.DEFAULT_TYPE, chat_id: int, respuesta: RespuestaDialogo) -> None:
-    await enviar_texto(context, chat_id, respuesta.texto)
+    await _quitar_botones_pregunta(context, chat_id)
+    teclado = _teclado_pregunta(_sesion_existente(context))
+    # Los botones van en el mensaje que pregunta: el último, si hay pregunta aparte.
+    enviado = await enviar_texto(
+        context, chat_id, respuesta.texto, None if respuesta.pregunta is not None else teclado
+    )
     if respuesta.documento_pdf is not None and respuesta.nombre_documento is not None:
-        await enviar_pdf(context, chat_id, respuesta.documento_pdf, respuesta.nombre_documento)
+        await _entregar_documento(context, chat_id, respuesta)
+    if respuesta.pregunta is not None:
+        enviado = await enviar_texto(context, chat_id, respuesta.pregunta, teclado)
+    if teclado is not None:
+        _datos_chat(context)[_CLAVE_PREGUNTA] = enviado.message_id
     for nombre, contenido in respuesta.documentos:
         await enviar_pdf(context, chat_id, contenido, nombre)
     if respuesta.cancelar_timeout:
         _cancelar_timeout(context, chat_id)
     if respuesta.requiere_timeout:
         _programar_timeout(context, chat_id)
+
+
+async def _entregar_documento(
+    context: ContextTypes.DEFAULT_TYPE, chat_id: int, respuesta: RespuestaDialogo
+) -> None:
+    """Manda el documento y, si es el comprobante de una operación, pregunta si
+    se imprime. Si Telegram falla se avisa y se sigue: la operación ya quedó
+    guardada y falta preguntar por el envío al socio."""
+    assert respuesta.documento_pdf is not None and respuesta.nombre_documento is not None
+    nombre = respuesta.nombre_documento
+    try:
+        entregado = await enviar_pdf(context, chat_id, respuesta.documento_pdf, nombre)
+    except TelegramError:
+        logger.exception("No se pudo entregar %s en el chat %s", nombre, chat_id)
+        await enviar_texto(context, chat_id, "La operación quedó guardada, pero no pude mandarte el PDF.")
+        return
+    if respuesta.ofrecer_imprimir and _es_imprimible(context, nombre):
+        pregunta = await enviar_texto(
+            context,
+            chat_id,
+            "¿Lo imprimo?",
+            _TECLADO_CONFIRMAR_IMPRESION,
+            responde_a=entregado.message_id,
+        )
+        _por_imprimir(context).add(pregunta.message_id)
 
 
 async def _on_timeout_job(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -352,16 +487,25 @@ async def _on_timeout_job(context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     maquina = MaquinaEstados(sesion, _api_client(context))
     respuesta = maquina.cancelar_por_timeout()
+    await _quitar_botones_pregunta(context, chat_id)
     await enviar_texto(context, chat_id, respuesta.texto)
 
 
 # ── Envío de mensajes ────────────────────────────────────────────────────────
 
 
-async def enviar_texto(context: ContextTypes.DEFAULT_TYPE, chat_id: int, texto: str) -> None:
+async def enviar_texto(
+    context: ContextTypes.DEFAULT_TYPE,
+    chat_id: int,
+    texto: str,
+    teclado: InlineKeyboardMarkup | None = None,
+    responde_a: int | None = None,
+) -> Message:
     # Único embudo de respuestas del bot: aquí se antepone el aviso de entorno
     # para que ningún mensaje de pruebas pueda confundirse con uno real.
-    await context.bot.send_message(chat_id=chat_id, text=entorno.prefijo() + texto)
+    return await context.bot.send_message(
+        chat_id=chat_id, text=entorno.prefijo() + texto, reply_markup=teclado, reply_to_message_id=responde_a
+    )
 
 
 async def enviar_pdf(
@@ -370,11 +514,82 @@ async def enviar_pdf(
     contenido: bytes,
     nombre_archivo: str,
     caption: str | None = None,
-) -> None:
+) -> Message:
     documento = InputFile(io.BytesIO(contenido), filename=nombre_archivo)
     if caption:
         caption = entorno.prefijo() + caption
-    await context.bot.send_document(chat_id=chat_id, document=documento, caption=caption)
+    teclado = _teclado_imprimir("Imprimir") if _es_imprimible(context, nombre_archivo) else None
+    return await context.bot.send_document(
+        chat_id=chat_id, document=documento, caption=caption, reply_markup=teclado
+    )
+
+
+# ── Botones ──────────────────────────────────────────────────────────────────
+
+_TECLADO_CONFIRMAR_IMPRESION = InlineKeyboardMarkup(
+    [
+        [
+            InlineKeyboardButton("Sí, imprimir", callback_data=_BOTON_IMPRIMIR_SI),
+            InlineKeyboardButton("No", callback_data=_BOTON_IMPRIMIR_NO),
+        ]
+    ]
+)
+
+
+def _es_imprimible(context: ContextTypes.DEFAULT_TYPE, nombre_archivo: str) -> bool:
+    """El Excel también se entrega como documento, pero solo se imprimen los PDF."""
+    return _impresora(context) is not None and nombre_archivo.lower().endswith(".pdf")
+
+
+def _por_imprimir(context: ContextTypes.DEFAULT_TYPE) -> set[int]:
+    return cast("set[int]", _datos_chat(context).setdefault(_CLAVE_IMPRIMIR, set()))
+
+
+def _teclado_imprimir(etiqueta: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton(f"🖨️ {etiqueta}", callback_data=_BOTON_IMPRIMIR)]])
+
+
+def _teclado_pregunta(sesion: SesionDialogo | None) -> InlineKeyboardMarkup | None:
+    """Botones de sí/no si el diálogo está esperando una confirmación. Escribir
+    o decir la respuesta sigue funcionando igual."""
+    if sesion is None:
+        return None
+    if sesion.estado == EstadoDialogo.ESPERANDO_CONFIRMACION_WPP:
+        si, no = "Sí, enviar", "No enviar"
+    elif sesion.estado != EstadoDialogo.ESPERANDO_CONFIRMACION:
+        return None
+    elif sesion.eliminacion_pendiente is not None:
+        si, no = "Sí, eliminar", "No, dejarlo"
+    else:
+        si, no = "Sí, confirmar", "No, cancelar"
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(si, callback_data=_BOTON_SI),
+                InlineKeyboardButton(no, callback_data=_BOTON_NO),
+            ]
+        ]
+    )
+
+
+async def _quitar_botones_pregunta(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
+    """La pregunta anterior ya se respondió (o venció): sus botones dejan de valer."""
+    mensaje_id = _datos_chat(context).pop(_CLAVE_PREGUNTA, None)
+    if mensaje_id is not None:
+        await _poner_botones(context, chat_id, mensaje_id, None)
+
+
+async def _poner_botones(
+    context: ContextTypes.DEFAULT_TYPE, chat_id: int, mensaje_id: int, teclado: InlineKeyboardMarkup | None
+) -> None:
+    """Cambia los botones de un mensaje. Es solo apariencia: si Telegram falla,
+    no se interrumpe la operación en curso."""
+    try:
+        await context.bot.edit_message_reply_markup(
+            chat_id=chat_id, message_id=mensaje_id, reply_markup=teclado
+        )
+    except TelegramError as exc:
+        logger.info("No se pudieron cambiar los botones del mensaje %s: %s", mensaje_id, exc)
 
 
 # ── Timeout (5 minutos) ───────────────────────────────────────────────────────
@@ -417,6 +632,14 @@ def _sesion_existente(context: ContextTypes.DEFAULT_TYPE) -> SesionDialogo | Non
     if context.chat_data is None:
         return None
     return cast(SesionDialogo | None, context.chat_data.get(_CLAVE_SESION))
+
+
+def _datos_chat(context: ContextTypes.DEFAULT_TYPE) -> dict[Any, Any]:
+    return context.chat_data if context.chat_data is not None else {}
+
+
+def _impresora(context: ContextTypes.DEFAULT_TYPE) -> Impresora | None:
+    return cast("Impresora | None", context.bot_data.get("impresora"))
 
 
 def _api_client(context: ContextTypes.DEFAULT_TYPE) -> ApiClient:

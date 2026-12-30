@@ -156,6 +156,11 @@ class RespuestaDialogo:
     # Documentos adicionales (nombre, bytes) para respuestas con varios PDFs,
     # p. ej. las liquidaciones de varias letras a la vez.
     documentos: list[tuple[str, bytes]] = field(default_factory=list)
+    # El documento es el comprobante de una operación recién hecha: después de
+    # entregarlo se pregunta si se imprime.
+    ofrecer_imprimir: bool = False
+    # Pregunta que va de último, después de los documentos.
+    pregunta: str | None = None
 
 
 @dataclass
@@ -361,9 +366,11 @@ class MaquinaEstados:
             self.sesion.estado = EstadoDialogo.ESPERANDO_CONFIRMACION_WPP
             lista = ", ".join(nombres)
             return RespuestaDialogo(
-                texto=f"{texto_ok}\n\n¿Le envío el comprobante por WhatsApp a {lista}? (sí / no)",
+                texto=texto_ok,
                 documento_pdf=pdf_bytes,
                 nombre_documento=nombre_pdf,
+                ofrecer_imprimir=True,
+                pregunta=f"¿Le envío el comprobante por WhatsApp a {lista}? (sí / no)",
                 requiere_timeout=True,
             )
 
@@ -372,6 +379,7 @@ class MaquinaEstados:
             texto=texto_ok,
             documento_pdf=pdf_bytes,
             nombre_documento=nombre_pdf,
+            ofrecer_imprimir=True,
             cancelar_timeout=True,
         )
 

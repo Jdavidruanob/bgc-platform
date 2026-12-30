@@ -20,6 +20,7 @@ _AYUDA_GENERAL = (
     "   Ej: «María paga 2 cuotas de la letra 450 sin mora»\n"
     "• *Borrar un recibo* que quedó mal (del año actual).\n"
     "   Ej: «Borra el recibo 27»\n"
+    "• *Imprimir*: toca «Imprimir» debajo del PDF que te mando.\n"
     "• *Consultas*: el saldo de un socio, las cuotas de un crédito, "
     "cuánto hay en caja, o una familia («la familia Toro Luna»).\n\n"
     "Puedes escribirme o mandarme una nota de voz. "
