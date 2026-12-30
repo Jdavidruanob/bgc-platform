@@ -215,7 +215,8 @@ El job usa `notif_prev_enviada` y `notif_venc_enviada` de la tabla `liquidacione
 El bot puede mandar un PDF a la impresora de la cooperativa sin un computador prendido. La impresora imprime lo que le llega a su correo (Epson Connect). Como Railway bloquea SMTP, el bot entrega el PDF por HTTPS a un script de Google (`packages/bot/scripts/impresora.gs`), que lo reenvía por correo.
 
 - Se activa con `IMPRESION_URL` e `IMPRESION_CLAVE`. Sin ellas no aparece nada de impresión.
-- Después de una operación: primero el recibo, luego «¿Lo imprimo?» y de último la pregunta de WhatsApp. Cada PDF conserva además un botón para imprimirlo después. **Siempre se confirma antes de imprimir.**
+- Cada PDF lleva debajo un botón «Imprimir»: un toque lo manda. Un doble toque no repite la hoja. Después de una operación va primero el recibo y de último la pregunta de WhatsApp.
+- En Epson Connect (Email Print > Print Settings) hay que desmarcar «Print Sender's Information» y «Print Email Body»; si no, sale una hoja de más con los datos del correo.
 - No se reintenta solo, para no repetir hojas. El bot sabe que el correo salió, no que el papel se imprimió.
 - Las confirmaciones de sí/no llevan botones; escribir o decir la respuesta sigue funcionando. Un botón solo vale para la última pregunta: uno viejo no puede confirmar otra operación.
 

@@ -112,8 +112,7 @@ async def test_si_la_pregunta_vencio_el_boton_no_hace_nada(procesar: AsyncMock) 
 async def test_un_chat_no_autorizado_no_puede_usar_botones(procesar: AsyncMock) -> None:
     context = _ctx()
     context.chat_data["mensaje_pregunta"] = 50
-    context.chat_data["por_imprimir"] = {50}
-    for boton in ("pregunta:si", "imprimir:si"):
+    for boton in ("pregunta:si", "imprimir:0"):
         await bot_telegram.on_boton(_toque(boton, chat_id=111), context)
     procesar.assert_not_awaited()
     context.bot_data["impresora"].imprimir.assert_not_awaited()
@@ -134,41 +133,34 @@ async def test_sin_impresora_configurada_no_sale_el_boton() -> None:
     assert context.bot.send_document.call_args.kwargs["reply_markup"] is None
 
 
-async def test_imprimir_pregunta_antes_y_un_doble_toque_no_repite() -> None:
+async def test_un_toque_imprime_y_un_doble_toque_no_repite() -> None:
     context = _ctx()
     imprimir = context.bot_data["impresora"].imprimir
 
-    await bot_telegram.on_boton(_toque("imprimir"), context)
-    imprimir.assert_not_awaited()
-    botones = context.bot.edit_message_reply_markup
-    assert _etiquetas(botones.await_args.kwargs["reply_markup"]) == ["Sí, imprimir", "No"]
-
-    await bot_telegram.on_boton(_toque("imprimir:si"), context)
-    await bot_telegram.on_boton(_toque("imprimir:si"), context)
+    await bot_telegram.on_boton(_toque("imprimir:0"), context)
+    await bot_telegram.on_boton(_toque("imprimir:0"), context)
 
     imprimir.assert_awaited_once_with(b"%PDF-1", "Recibo_1.pdf")
     assert "mandé a imprimir" in context.bot.send_message.await_args.kwargs["text"]
-
-
-async def test_decir_que_no_deja_el_boton_y_no_imprime() -> None:
-    context = _ctx()
-    await bot_telegram.on_boton(_toque("imprimir"), context)
-    await bot_telegram.on_boton(_toque("imprimir:no"), context)
-    context.bot_data["impresora"].imprimir.assert_not_awaited()
     teclado = context.bot.edit_message_reply_markup.await_args.kwargs["reply_markup"]
-    assert _etiquetas(teclado) == ["🖨️ Imprimir"]
+    assert _etiquetas(teclado) == ["🖨️ Imprimir otra vez"]
+
+    await bot_telegram.on_boton(_toque(teclado.inline_keyboard[0][0].callback_data), context)
+    assert imprimir.await_count == 2
 
 
 async def test_si_falla_la_impresion_se_avisa_y_se_puede_repetir() -> None:
     context = _ctx()
     context.bot.edit_message_reply_markup.side_effect = BadRequest("no se pudo cambiar")
-    context.bot_data["impresora"].imprimir.side_effect = ImpresionError("No se pudo.")
-    await bot_telegram.on_boton(_toque("imprimir"), context)
-    await bot_telegram.on_boton(_toque("imprimir:si"), context)
+    imprimir = context.bot_data["impresora"].imprimir
+    imprimir.side_effect = ImpresionError("No se pudo.")
+    await bot_telegram.on_boton(_toque("imprimir:0"), context)
     assert context.bot.send_message.await_args.kwargs["text"].endswith("No se pudo.")
+    await bot_telegram.on_boton(_toque("imprimir:0"), context)
+    assert imprimir.await_count == 2
 
 
-async def test_primero_el_recibo_luego_imprimir_y_de_ultimo_whatsapp() -> None:
+async def test_primero_el_recibo_y_de_ultimo_whatsapp() -> None:
     context = _ctx(EstadoDialogo.ESPERANDO_CONFIRMACION_WPP)
     orden: list[tuple[str, list[str]]] = []
 
@@ -189,28 +181,19 @@ async def test_primero_el_recibo_luego_imprimir_y_de_ultimo_whatsapp() -> None:
             texto="Listo.",
             documento_pdf=b"%PDF-1",
             nombre_documento="Recibo_1.pdf",
-            ofrecer_imprimir=True,
             pregunta="¿Lo envío?",
         ),
     )
     assert orden == [
         ("Listo.", []),
         ("PDF", ["🖨️ Imprimir"]),
-        ("¿Lo imprimo?", ["Sí, imprimir", "No"]),
         ("¿Lo envío?", ["Sí, enviar", "No enviar"]),
     ]
-    assert context.bot.send_message.await_args_list[1].kwargs["reply_to_message_id"] == 52
 
     # Imprimir no responde ni invalida la pregunta de WhatsApp.
-    toque = _toque("imprimir:si", mensaje_id=53)
-    pdf = toque.callback_query.message
-    toque.callback_query.message = Message(
-        message_id=53, date=pdf.date, chat=pdf.chat, text="¿Lo imprimo?", reply_to_message=pdf
-    )
-    await bot_telegram.on_boton(toque, context)
-    context.bot_data["impresora"].imprimir.assert_awaited_once_with(b"%PDF-1", "Recibo_1.pdf")
-    assert context.bot.edit_message_reply_markup.await_args.kwargs["reply_markup"] is None
-    assert context.chat_data["mensaje_pregunta"] == 54
+    await bot_telegram.on_boton(_toque("imprimir:0", mensaje_id=52), context)
+    context.bot_data["impresora"].imprimir.assert_awaited_once()
+    assert context.chat_data["mensaje_pregunta"] == 53
 
 
 async def test_si_no_se_pudo_mandar_el_pdf_igual_se_pregunta_por_whatsapp() -> None:
@@ -223,10 +206,9 @@ async def test_si_no_se_pudo_mandar_el_pdf_igual_se_pregunta_por_whatsapp() -> N
             texto="Listo.",
             documento_pdf=b"x",
             nombre_documento="r.pdf",
-            ofrecer_imprimir=True,
             pregunta="¿Lo envío?",
         ),
     )
     textos = [c.kwargs["text"] for c in context.bot.send_message.await_args_list]
-    assert "quedó guardada" in textos[1]
+    assert "No pude mandarte" in textos[1]
     assert textos[2].endswith("¿Lo envío?")
