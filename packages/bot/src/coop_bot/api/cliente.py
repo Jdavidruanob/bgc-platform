@@ -45,12 +45,21 @@ from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
 
+# Guardar una operación incluye generar el recibo, y armar un PDF tarda varios
+# segundos. Cortar antes no cancela nada en el servidor: solo hace creer que falló.
+_TIMEOUT_LENTO = httpx.Timeout(120.0, connect=10.0)
+
 _MENSAJE_POR_STATUS = {
     401: (
         "NO_AUTORIZADO",
         "No se pudo autenticar con la API. Contacta al desarrollador para revisar la conexión.",
     ),
 }
+_MENSAJE_ERROR_DE_RED = "No se pudo conectar con el servidor. Intenta de nuevo en un momento."
+_MENSAJE_SIN_RESPUESTA = (
+    "⚠️ El servidor no alcanzó a responder, pero la operación pudo haber quedado guardada. "
+    "No la repitas todavía: revisa primero la caja o el último recibo."
+)
 _MENSAJE_ERROR_INTERNO = (
     "ERROR_INTERNO",
     "Ocurrió un error interno en el servidor. Intenta de nuevo en unos minutos.",
@@ -264,7 +273,9 @@ class ApiClient:
         None si el API responde 404 (no hay archivo aún, p.ej. entorno de dev
         sin LibreOffice). Cualquier otro error se propaga como ApiError.
         """
-        response = await self._pedir(lambda: self._client.get(f"/recibos/{recibo_id}/pdf"))
+        response = await self._pedir(
+            lambda: self._client.get(f"/recibos/{recibo_id}/pdf", timeout=_TIMEOUT_LENTO)
+        )
         if response.status_code == 404:
             return None
         if response.is_error:
@@ -278,7 +289,7 @@ class ApiClient:
             if documento_tipo == "liquidacion"
             else f"/recibos/{documento_id}/imagen"
         )
-        response = await self._pedir(lambda: self._client.get(ruta))
+        response = await self._pedir(lambda: self._client.get(ruta, timeout=_TIMEOUT_LENTO))
         if response.status_code == 404:
             return None
         if response.is_error:
@@ -287,7 +298,9 @@ class ApiClient:
 
     async def descargar_pdf_liquidacion(self, letra_id: int) -> bytes | None:
         """PDF de la liquidación de un crédito. None si el API responde 404."""
-        response = await self._pedir(lambda: self._client.get(f"/creditos/{letra_id}/liquidacion/pdf"))
+        response = await self._pedir(
+            lambda: self._client.get(f"/creditos/{letra_id}/liquidacion/pdf", timeout=_TIMEOUT_LENTO)
+        )
         if response.status_code == 404:
             return None
         if response.is_error:
@@ -297,7 +310,9 @@ class ApiClient:
     async def descargar_pdf_liquidacion_actual(self, letra_id: int) -> bytes | None:
         """PDF con el estado actual de la liquidación (no se guarda; es de consulta).
         None si la letra no existe."""
-        response = await self._pedir(lambda: self._client.get(f"/creditos/{letra_id}/liquidacion-actual/pdf"))
+        response = await self._pedir(
+            lambda: self._client.get(f"/creditos/{letra_id}/liquidacion-actual/pdf", timeout=_TIMEOUT_LENTO)
+        )
         if response.status_code == 404:
             return None
         if response.is_error:
@@ -347,21 +362,27 @@ class ApiClient:
                 path,
                 json=body.model_dump(mode="json"),
                 headers={"Idempotency-Key": idempotency_key},
-            )
+                timeout=_TIMEOUT_LENTO,
+            ),
+            guarda=True,
         )
         if response.is_error:
             self._lanzar_error(response)
         return modelo.model_validate(response.json())
 
     async def _pedir(
-        self, hacer_request: Callable[[], Coroutine[Any, Any, httpx.Response]]
+        self, hacer_request: Callable[[], Coroutine[Any, Any, httpx.Response]], *, guarda: bool = False
     ) -> httpx.Response:
+        """`guarda`: la petición registra una operación. Si se envió y no hubo
+        respuesta no se sabe si quedó, y decir «intenta de nuevo» la duplicaría."""
         try:
             return await hacer_request()
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+            raise ApiError(codigo="ERROR_DE_RED", mensaje=_MENSAJE_ERROR_DE_RED, status_code=0) from exc
         except httpx.HTTPError as exc:
             raise ApiError(
-                codigo="ERROR_DE_RED",
-                mensaje="No se pudo conectar con el servidor. Intenta de nuevo en un momento.",
+                codigo="SIN_RESPUESTA" if guarda else "ERROR_DE_RED",
+                mensaje=_MENSAJE_SIN_RESPUESTA if guarda else _MENSAJE_ERROR_DE_RED,
                 status_code=0,
             ) from exc
 

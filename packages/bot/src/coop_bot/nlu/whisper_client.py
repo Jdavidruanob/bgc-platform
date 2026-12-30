@@ -30,7 +30,7 @@ class WhisperClient:
         self._modelo_respaldo = modelo_respaldo
 
     async def transcribir(
-        self, audio_bytes: bytes, filename: str = "audio.oga", nombres: str | None = None
+        self, audio_bytes: bytes, filename: str = "audio.ogg", nombres: str | None = None
     ) -> str:
         pista = _PISTA_BASE + (f"Nombres de socios: {nombres}." if nombres else "")
         try:

@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import logging
 from collections import deque
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -91,6 +93,9 @@ TIMEOUT_SEGUNDOS = 300  # 5 minutos
 
 # Límite físico de las plantillas: máximo 6 aportes y 6 pagos por recibo.
 _MAX_FILAS = 6
+
+
+logger = logging.getLogger(__name__)
 
 
 class EstadoDialogo(StrEnum):
@@ -879,7 +884,7 @@ class MaquinaEstados:
         # de las plantillas Excel del BGC-software. Si el API no lo tiene
         # (entorno sin LibreOffice) se cae al PDF simple de reportlab.
         numero, fecha = await self.cliente.info_recibo(datos.recibo_id)
-        pdf_bytes_api = await self.cliente.descargar_pdf_recibo(datos.recibo_id)
+        pdf_bytes_api = await self._pdf_o_nada(self.cliente.descargar_pdf_recibo(datos.recibo_id))
         pdf_bytes = (
             pdf_bytes_api
             if pdf_bytes_api is not None
@@ -887,6 +892,15 @@ class MaquinaEstados:
         )
         self.sesion.ultimo_documento = DocumentoReciente(tipo="recibo", id=datos.recibo_id)
         return pdf_bytes, nombre_archivo_recibo(numero, fecha)
+
+    async def _pdf_o_nada(self, descarga: Awaitable[bytes | None]) -> bytes | None:
+        """El PDF de una operación que YA quedó guardada. Si falla, se sigue sin
+        él: propagar el error haría creer que la operación no se registró."""
+        try:
+            return await descarga
+        except ApiError as exc:
+            logger.warning("La operación quedó guardada pero falló su PDF: %s", exc.mensaje)
+            return None
 
     async def _ejecutar_plan(self, key: str) -> ReciboData:
         plan = self.sesion.plan
@@ -944,7 +958,7 @@ class MaquinaEstados:
             f"Saldo en caja: {formatear_monto(resp.saldo_caja_nuevo)}"
         )
 
-        pdf_bytes = await self.cliente.descargar_pdf_liquidacion(resp.letra_id)
+        pdf_bytes = await self._pdf_o_nada(self.cliente.descargar_pdf_liquidacion(resp.letra_id))
         nombre_pdf = f"Liquidacion_letra_{resp.letra_id}.pdf" if pdf_bytes is not None else None
         self.sesion.ultimo_documento = DocumentoReciente(tipo="liquidacion_credito", id=resp.letra_id)
         return texto, pdf_bytes, nombre_pdf
@@ -963,7 +977,7 @@ class MaquinaEstados:
             f"El socio fue retirado de la cooperativa.\n"
             f"Saldo en caja: {formatear_monto(resp.saldo_caja_nuevo)}"
         )
-        pdf_bytes = await self.cliente.descargar_pdf_recibo(resp.recibo_id)
+        pdf_bytes = await self._pdf_o_nada(self.cliente.descargar_pdf_recibo(resp.recibo_id))
         numero, _ = await self.cliente.info_recibo(resp.recibo_id)
         nombre_pdf = f"Devolucion_total_{numero}.pdf" if pdf_bytes is not None else None
         self.sesion.ultimo_documento = DocumentoReciente(tipo="recibo", id=resp.recibo_id)
@@ -1001,7 +1015,7 @@ class MaquinaEstados:
             f"Listo, pago de salario de {resp.mes} por {formatear_monto(resp.monto)}.\n"
             f"Saldo en caja: {formatear_monto(resp.saldo_caja_nuevo)}"
         )
-        pdf_bytes = await self.cliente.descargar_pdf_recibo(resp.recibo_id)
+        pdf_bytes = await self._pdf_o_nada(self.cliente.descargar_pdf_recibo(resp.recibo_id))
         numero, _ = await self.cliente.info_recibo(resp.recibo_id)
         nombre_pdf = f"Salario_{resp.mes}_{numero}.pdf" if pdf_bytes is not None else None
         self.sesion.ultimo_documento = DocumentoReciente(tipo="recibo", id=resp.recibo_id)
