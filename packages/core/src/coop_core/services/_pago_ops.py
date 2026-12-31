@@ -82,8 +82,8 @@ def prepare_abono(
     (capital + interés + mora).
 
     `es_total=False`: `monto` es el abono NETO y las vencidas se cobran aparte.
-    `es_total=True`: `monto` es todo lo que entrega el socio; primero salen las
-    vencidas y el resto es el abono.
+    `es_total=True`: `monto` es todo lo que entrega el socio; se pagan las
+    vencidas que alcance, de la más vieja a la más nueva, y el resto es el abono.
     """
     nombre = f"{socio_data['nombres']} {socio_data['apellidos']}"
     vencidas: list[dict[str, Any]] = []
@@ -102,17 +102,29 @@ def prepare_abono(
         )
         vencidas.append({"data": cuota, "costo_total": base + mora, "monto_base": base, "mora": mora})
 
-    total_vencidas = sum(int(v["costo_total"]) for v in vencidas)
-    if es_total and monto < total_vencidas:
-        motivo = "insuficiente" if monto < int(vencidas[0]["costo_total"]) else "incompleto"
-        raise ValueError(
-            f"Abono {motivo} para {nombre} (Letra {letra_id}): entrega {_pesos(monto)} y las "
-            f"cuotas vencidas suman {_pesos(total_vencidas)}. Hay que pagarlas antes de abonar."
-        )
-
     deuda = liquidaciones.get_current_debt(letra_id)
+    # El abono solo baja lo que no está vencido: así una vencida que quede sin
+    # pagar conserva su capital, su interés y su mora.
     deuda_futura = max(deuda - sum(int(v["data"]["valor_cuota"]) for v in vencidas), 0)
-    capital_puro = min(monto - total_vencidas if es_total else monto, deuda_futura)
+
+    disponible = monto
+    sin_pagar: list[dict[str, Any]] = []
+    if es_total and vencidas:
+        n = 0
+        while n < len(vencidas) and int(vencidas[n]["costo_total"]) <= disponible:
+            disponible -= int(vencidas[n]["costo_total"])
+            n += 1
+        if n == 0:
+            raise ValueError(
+                f"Abono insuficiente para {nombre} (Letra {letra_id}): entrega {_pesos(monto)} y la "
+                f"cuota vencida más vieja (#{vencidas[0]['data']['nro_cuota']}) vale "
+                f"{_pesos(vencidas[0]['costo_total'])}. Hay que pagarla antes de abonar."
+            )
+        vencidas, sin_pagar = vencidas[:n], vencidas[n:]
+
+    total_vencidas = sum(int(v["costo_total"]) for v in vencidas)
+    capital_puro = min(disponible, deuda_futura)
+    deuda_despues = deuda - sum(int(v["data"]["valor_cuota"]) for v in vencidas) - capital_puro
 
     mensajes: list[str] = []
     for v in vencidas:
@@ -121,6 +133,8 @@ def prepare_abono(
             detalle += f" + {_pesos(v['mora'])} de mora"
         mensajes.append(f"Cuota #{v['data']['nro_cuota']} vencida: {_pesos(v['costo_total'])} ({detalle})")
     mensajes.append(f"Abono a capital: {_pesos(capital_puro)}")
+    if sin_pagar:
+        mensajes.append(f"Cuotas vencidas que siguen pendientes: {len(sin_pagar)}")
     return {
         "tipo": "ABONO_CASCADA",
         "socio_data": socio_data,
@@ -128,7 +142,7 @@ def prepare_abono(
         "vencidas": vencidas,
         "capital_puro": capital_puro,
         "total": total_vencidas + capital_puro,
-        "deuda_despues": deuda_futura - capital_puro,
+        "deuda_despues": deuda_despues,
         "mensajes": mensajes,
     }
 

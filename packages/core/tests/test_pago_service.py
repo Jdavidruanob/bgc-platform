@@ -101,26 +101,24 @@ def test_pago_abono_insuficiente_primera_cuota(repos: dict[str, Any]) -> None:
     fecha_mod.reset_fecha_normal()
 
 
-def test_pago_abono_incompleto_segunda_cuota(repos: dict[str, Any]) -> None:
-    """Abono cubre primera cuota vencida pero no la segunda → ValueError (pagables > 0)."""
+def test_pago_abono_que_solo_cubre_la_primera_vencida(repos: dict[str, Any]) -> None:
+    """Paga la vencida que alcanza, abona el resto y deja intacta la otra vencida."""
     hoy_test = date(2024, 3, 15)  # cuotas 1 (2024-02-01) y 2 (2024-03-01) vencidas
     fecha_mod.set_fecha_simulada(hoy_test)
     sid = _insert_socio(repos, "I", "J")
     letra = _setup_credito(repos, sid, 600_000, 6)
-    pending = repos["liquidaciones"].find_pending(letra)
-    cuota1 = pending[0]
-    # Include mora so the abono covers cuota 1's full costo but not cuota 2
+    cuota1, cuota2 = repos["liquidaciones"].find_pending(letra)[:2]
     mora1 = calculate_mora(str(cuota1["fecha_vencimiento"]), hoy_test, int(cuota1["valor_cuota"]), 0.02)
-    costo_cuota1 = int(cuota1["valor_cuota"]) + int(cuota1["interes_mes"]) + mora1
-    abono = costo_cuota1 + 500  # covers cuota 1 fully, leftover 500 << cuota 2 cost
+    abono = int(cuota1["valor_cuota"]) + int(cuota1["interes_mes"]) + mora1 + 500
     sd = {"id": sid, "nombres": "I", "apellidos": "J"}
-    with pytest.raises(ValueError, match="Abono incompleto"):
-        _make_pago(repos).register(
-            recibi_de_id=sid,
-            pagos_input=[
-                {"socio_data": sd, "letra_id": letra, "abono_capital": abono, "abono_es_total": True}
-            ],
-        )
+    _make_pago(repos).register(
+        recibi_de_id=sid,
+        pagos_input=[{"socio_data": sd, "letra_id": letra, "abono_capital": abono, "abono_es_total": True}],
+    )
+    primera = repos["liquidaciones"].find_pending(letra)[0]
+    for campo in ("nro_cuota", "valor_cuota", "interes_mes", "fecha_vencimiento"):
+        assert primera[campo] == cuota2[campo]
+    assert repos["liquidaciones"].get_current_debt(letra) == 600_000 - int(cuota1["valor_cuota"]) - 500
     fecha_mod.reset_fecha_normal()
 
 

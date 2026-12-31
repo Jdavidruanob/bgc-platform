@@ -120,7 +120,12 @@ def get_vista_abono(
     vista = svc.vista_abono({"nombres": "", "apellidos": ""}, letra_id, monto, cobrar_mora)
 
     def opcion(op: dict[str, Any]) -> OpcionAbono:
-        return OpcionAbono(abono=op["capital_puro"], total=op["total"], deuda_despues=op["deuda_despues"])
+        return OpcionAbono(
+            abono=op["capital_puro"],
+            total=op["total"],
+            deuda_despues=op["deuda_despues"],
+            n_vencidas=len(op["vencidas"]),
+        )
 
     return VistaAbono(
         letra_id=letra_id,

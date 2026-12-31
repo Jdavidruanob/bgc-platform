@@ -1014,8 +1014,18 @@ def test_vista_de_abono_coincide_con_lo_que_se_registra(client: TestClient, cred
         vista = client.get(url, params={"monto": 500_000}, headers=AUTH).json()
         # 100.000 + 24.000 de interés + 2.000 de mora
         assert [(c["nro_cuota"], c["total"]) for c in vista["vencidas"]] == [(1, 126_000)]
-        assert vista["neto"] == {"abono": 500_000, "total": 626_000, "deuda_despues": 600_000}
-        assert vista["entregado"] == {"abono": 374_000, "total": 500_000, "deuda_despues": 726_000}
+        assert vista["neto"] == {
+            "abono": 500_000,
+            "total": 626_000,
+            "deuda_despues": 600_000,
+            "n_vencidas": 1,
+        }
+        assert vista["entregado"] == {
+            "abono": 374_000,
+            "total": 500_000,
+            "deuda_despues": 726_000,
+            "n_vencidas": 1,
+        }
         poco = client.get(url, params={"monto": 100_000}, headers=AUTH).json()
         assert poco["entregado"] is None
 

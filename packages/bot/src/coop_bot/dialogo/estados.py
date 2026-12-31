@@ -52,6 +52,7 @@ from coop_contracts.respuestas import (
     CombinadosRequest,
     CrearCreditoRequest,
     CreditoResumen,
+    CuotaVencidaAbono,
     DevolucionTotalRequest,
     EliminarReciboRequest,
     FamiliaResumen,
@@ -303,6 +304,12 @@ class MaquinaEstados:
         if es_total is None:
             return RespuestaDialogo(
                 texto=f"No entendí tu respuesta. Responde 1 o 2.\n\n{_pregunta_modo_abono(pago)}",
+                requiere_timeout=True,
+            )
+        if es_total and pago.vista is not None and pago.vista.entregado is None:
+            return RespuestaDialogo(
+                texto="Ese valor no alcanza ni para la cuota vencida más vieja, así que no se puede "
+                f"abonar así. Elige 1 o cancela.\n\n{_pregunta_modo_abono(pago)}",
                 requiere_timeout=True,
             )
         pago.abono_es_total = es_total
@@ -627,8 +634,7 @@ class MaquinaEstados:
                     p.vista = await self.cliente.get_vista_abono(p.letra_id, p.abono_capital, p.cobrar_mora)
                 except ApiError as exc:
                     return self._cancelar(exc.mensaje)
-                # Solo se pregunta si hay de verdad dos formas de hacerlo.
-                if not p.vista.vencidas or p.vista.entregado is None:
+                if not p.vista.vencidas:
                     p.abono_es_total = False
         return self._preguntar_o_confirmar_plan()
 
@@ -1267,14 +1273,13 @@ def _mensaje_limite(n_aportes: int, n_pagos: int) -> str:
     )
 
 
-def _cuotas_vencidas(vista: VistaAbono) -> str:
-    n = len(vista.vencidas)
+def _cuotas_vencidas(n: int) -> str:
     return "1 cuota vencida" if n == 1 else f"{n} cuotas vencidas"
 
 
-def _lineas_vencidas(vista: VistaAbono) -> list[str]:
+def _lineas_vencidas(vencidas: list[CuotaVencidaAbono]) -> list[str]:
     lineas = []
-    for c in vista.vencidas:
+    for c in vencidas:
         detalle = f"{formatear_monto(c.capital)} + {formatear_monto(c.interes)} de interés"
         if c.mora:
             detalle += f" + {formatear_monto(c.mora)} de mora"
@@ -1294,23 +1299,29 @@ def _parsear_modo_abono(texto: str) -> bool | None:
 
 def _pregunta_modo_abono(pago: PagoResuelto) -> str:
     vista = pago.vista
-    assert vista is not None and vista.entregado is not None
+    assert vista is not None
     monto = formatear_monto(vista.monto)
-    resto = (
-        f"se abonan {formatear_monto(vista.entregado.abono)}"
-        if vista.entregado.abono
-        else "no sobra nada para abonar"
-    )
+    entregado, n = vista.entregado, len(vista.vencidas)
+    if entregado is None:
+        total = "no alcanza ni para la cuota vencida más vieja"
+    else:
+        pagadas = entregado.n_vencidas
+        total = "se paga lo vencido" if pagadas == n else f"alcanza para {pagadas} de las {n} vencidas"
+        total += (
+            f" y se abonan {formatear_monto(entregado.abono)}"
+            if entregado.abono
+            else " y no sobra nada para abonar"
+        )
     return "\n".join(
         [
-            f"La letra {pago.letra_id} ({pago.nombre_socio}) tiene {_cuotas_vencidas(vista)}, "
+            f"La letra {pago.letra_id} ({pago.nombre_socio}) tiene {_cuotas_vencidas(n)}, "
             "que se paga antes de abonar:",
-            *_lineas_vencidas(vista),
+            *_lineas_vencidas(vista.vencidas),
             "",
             f"¿Qué son los {monto}?",
             f"1. Solo el abono: entrega {formatear_monto(vista.neto.total)} en total y "
             f"{formatear_monto(vista.neto.abono)} bajan la deuda.",
-            f"2. Todo lo que entrega: se paga lo vencido y {resto}.",
+            f"2. Todo lo que entrega: {total}.",
         ]
     )
 
@@ -1323,7 +1334,11 @@ def _detalle_abono(pago: PagoResuelto) -> list[str]:
     opcion = vista.entregado if pago.abono_es_total and vista.entregado is not None else vista.neto
     lineas = []
     if vista.vencidas:
-        lineas += [f"  Antes paga {_cuotas_vencidas(vista)}:", *(f"  {x}" for x in _lineas_vencidas(vista))]
+        n = opcion.n_vencidas
+        lineas.append(f"  Antes paga {_cuotas_vencidas(n)}:")
+        lineas += [f"  {x}" for x in _lineas_vencidas(vista.vencidas[:n])]
+        if n < len(vista.vencidas):
+            lineas.append(f"  Pendiente todavía: {_cuotas_vencidas(len(vista.vencidas) - n)}.")
         lineas.append(f"  Total a recibir: {formatear_monto(opcion.total)}")
     if opcion.deuda_despues == 0:
         lineas.append(f"  Con {formatear_monto(opcion.total)} queda pagada toda la deuda.")

@@ -9,7 +9,6 @@ _VALUE_ERROR_CODES: dict[str, str] = {
     "saldo suficiente": "SALDO_INSUFICIENTE",
     "cuotas pendientes": "CUOTAS_INSUFICIENTES",
     "Abono insuficiente": "ABONO_INSUFICIENTE",
-    "Abono incompleto": "ABONO_INCOMPLETO",
     "solo una opción": "MODO_DUAL_PAGO",
     "No hay operaciones": "SIN_OPERACIONES",
     "IDEMPOTENCY_CONFLICT": "IDEMPOTENCY_CONFLICT",

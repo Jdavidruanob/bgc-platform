@@ -30,7 +30,7 @@ class PagoService:
         self, socio_data: dict[str, Any], letra_id: int, monto: int, cobrar_mora: bool = True
     ) -> dict[str, Any]:
         """Calcula un abono de las dos formas posibles, sin escribir nada.
-        `entregado` es None si el monto no alcanza para las cuotas vencidas."""
+        `entregado` es None si el monto no alcanza ni para la vencida más vieja."""
         tasa_mora = float(self._config.get("porcentaje_mora") or "0.02")
         hoy = get_hoy()
 
@@ -40,7 +40,7 @@ class PagoService:
             )
 
         neto = calcular(es_total=False)
-        alcanza = monto >= sum(int(v["costo_total"]) for v in neto["vencidas"])
+        alcanza = not neto["vencidas"] or monto >= int(neto["vencidas"][0]["costo_total"])
         return {"neto": neto, "entregado": calcular(es_total=True) if alcanza else None}
 
     def register(

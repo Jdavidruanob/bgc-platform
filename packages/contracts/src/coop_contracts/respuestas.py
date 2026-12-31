@@ -181,6 +181,7 @@ class OpcionAbono(BaseModel):
     abono: int  # lo que baja la deuda, aparte de las cuotas vencidas
     total: int  # lo que entrega el socio
     deuda_despues: int
+    n_vencidas: int  # cuántas de las vencidas se pagan, empezando por la más vieja
 
 
 class VistaAbono(BaseModel):
@@ -190,7 +191,8 @@ class VistaAbono(BaseModel):
     monto: int
     vencidas: list[CuotaVencidaAbono]
     neto: OpcionAbono
-    # Con `monto` como todo lo entregado; None si no alcanza para las vencidas.
+    # Con `monto` como todo lo entregado; None si no alcanza ni para
+    # la vencida más vieja.
     entregado: OpcionAbono | None
 
 

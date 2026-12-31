@@ -132,3 +132,65 @@ def test_un_abono_por_toda_la_deuda_salda_el_credito(repos: dict[str, Any]) -> N
     letra, socio = _credito(repos, marcada=True)
     _pagar(repos, letra, socio, abono_capital=900_000)
     assert _plan(repos, letra) == []
+
+
+def _letra_422(repos: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Caso real: 8.000.000 a 24 cuotas, 9 pagadas y 11 vencidas al 31 de diciembre."""
+    fecha_mod.set_fecha_simulada(date(2026, 12, 31))
+    sid = repos["socios"].save("Ana", "Perez", None, None, 0)
+    letra = repos["creditos"].create([sid], 8_000_000, 0.01, 24, "2025-04-01")
+    plan = [
+        (
+            letra,
+            n,
+            f"{2025 + (n + 3) // 12}-{(n + 3) % 12 + 1:02d}-01",
+            capital,
+            interes,
+            capital + interes,
+            saldo,
+        )
+        for n in range(1, 25)
+        for capital in [335_000 if n < 24 else 295_000]
+        for interes in [(8_000_000 - 335_000 * (n - 1)) // 100]
+        for saldo in [8_000_000 - 335_000 * n if n < 24 else 0]
+    ]
+    repos["liquidaciones"].save_all(plan)
+    repos["conn"].cursor().execute(
+        "UPDATE liquidaciones SET fecha_pago = '2026-07-12' WHERE credito_letra = ? AND nro_cuota <= 9",
+        (letra,),
+    )
+    repos["conn"].commit()
+    return letra, {"id": sid, "nombres": "Ana", "apellidos": "Perez"}
+
+
+def test_entrega_que_no_cubre_todas_las_vencidas(repos: dict[str, Any]) -> None:
+    letra, socio = _letra_422(repos)
+    antes = _plan(repos, letra)
+    recibo = _pagar(repos, letra, socio, abono_capital=1_500_000, abono_es_total=True)
+    pago = recibo["pagos"][0]
+    entregado = pago["valor_capital_consolidado"] + pago["interes_consolidado"] + pago["mora_consolidada"]
+    assert entregado == 1_500_000
+    assert pago["cuotas_pagadas"] == [10, 11, 12]
+    assert pago["mora_consolidada"] == 73_700 + 67_000 + 60_300
+    assert pago["valor_capital_consolidado"] == 3 * 335_000 + 154_500
+    # Las otras 8 vencidas siguen iguales; el abono acorta el final del plan.
+    despues = _plan(repos, letra)
+    assert [c[:4] for c in despues[:8]] == [c[:4] for c in antes[3:11]]
+    assert sum(c[1] for c in despues) == 4_985_000 - 3 * 335_000 - 154_500
+    assert despues[-1][-1] == 0
+
+
+def test_el_abono_nunca_se_come_una_vencida_sin_pagar(repos: dict[str, Any]) -> None:
+    letra, socio = _letra_422(repos)
+    fecha_mod.set_fecha_simulada(date(2027, 5, 20))
+    repos["conn"].cursor().execute(
+        "UPDATE liquidaciones SET fecha_pago = '2027-02-01' WHERE credito_letra = ? AND nro_cuota < 23",
+        (letra,),
+    )
+    repos["conn"].commit()
+    antes = _plan(repos, letra)
+    # Paga la 23 (361.400) y sobran 300.000: no alcanza para la 24 (309.750),
+    # aunque sí taparía su capital (295.000) y se perderían su interés y su mora.
+    recibo = _pagar(repos, letra, socio, abono_capital=661_400, abono_es_total=True)
+    assert recibo["pagos"][0]["valor_capital_consolidado"] == 335_000
+    assert _plan(repos, letra) == antes[1:]

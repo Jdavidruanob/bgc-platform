@@ -146,12 +146,13 @@ Las cuotas vencidas (10 días o más después de su propia fecha) se pagan antes
   "letra_id": 450,
   "monto": 500000,
   "vencidas": [{"nro_cuota": 5, "capital": 100000, "interes": 9000, "mora": 2000, "total": 111000}],
-  "neto": {"abono": 500000, "total": 611000, "deuda_despues": 300000},
-  "entregado": {"abono": 389000, "total": 500000, "deuda_despues": 411000}
+  "neto": {"abono": 500000, "total": 611000, "deuda_despues": 300000, "n_vencidas": 1},
+  "entregado": {"abono": 389000, "total": 500000, "deuda_despues": 411000, "n_vencidas": 1}
 }
 ```
 `neto`: `monto` es solo el abono y las vencidas van aparte. `entregado`: `monto` es todo lo que
-entrega el socio; es `null` si no alcanza para las vencidas.
+entrega el socio: se pagan las vencidas que alcance, de la más vieja a la más nueva, y el resto se
+abona; es `null` si no alcanza ni para la más vieja. `n_vencidas`: cuántas se pagan (las primeras de `vencidas`).
 
 ### `GET /creditos/{letra_id}/cuotas-pendientes`
 Cuotas pendientes de pago de una letra.
@@ -337,7 +338,7 @@ Registra pagos de crédito.
 
 **Notas:**
 - `n_cuotas` y `abono_capital` son mutuamente excluyentes (exactamente uno debe ser > 0).
-- Si `abono_capital` > 0, las cuotas vencidas se pagan primero, completas. Con `abono_es_total: false` (por defecto) el monto es el abono neto y las vencidas se cobran aparte; con `true` el monto es todo lo que entrega el socio.
+- Si `abono_capital` > 0, las cuotas vencidas se pagan primero, completas. Con `abono_es_total: false` (por defecto) el monto es el abono neto y las vencidas se cobran aparte; con `true` el monto es todo lo que entrega el socio: se pagan las vencidas que alcance y el resto se abona.
 - Una cuota está vencida 10 días después de su propia fecha. Las marcadas a mano (`mora_exenta`) nunca lo están.
 
 **Response 201:**
@@ -418,8 +419,7 @@ No elimina recibos con abono a capital, ni pagos de cuota con un abono a capital
 |--------|-----------------|--------|
 | `SALDO_INSUFICIENTE` | "El socio no tiene saldo suficiente para este retiro." | `RetiroService` |
 | `CUOTAS_INSUFICIENTES` | "No hay suficientes cuotas pendientes en la letra {letra} para {nombre}." | `PagoService` |
-| `ABONO_INSUFICIENTE` | "Abono insuficiente para {nombre} (Letra {letra}): entrega {monto} y las cuotas vencidas suman {total}…" (no cubre ni la primera; solo con `abono_es_total`) | `PagoService` |
-| `ABONO_INCOMPLETO` | Igual, cuando cubre la primera pero no todas | `PagoService` |
+| `ABONO_INSUFICIENTE` | "Abono insuficiente para {nombre} (Letra {letra}): entrega {monto} y la cuota vencida más vieja (#{nro}) vale {total}…" (no cubre ni la primera; solo con `abono_es_total`) | `PagoService` |
 | `MODO_DUAL_PAGO` | "Seleccione solo una opción: cuotas O abono." | `PagoService` |
 | `SIN_OPERACIONES` | "No hay operaciones válidas para registrar." | `PagoService`, `CombinadoService` |
 | `SOCIO_NO_ENCONTRADO` | "No existe un socio con ID {id}." | `coop-api` |

@@ -323,19 +323,30 @@ def get_vista_abono(letra_id: int, monto: int, cobrar_mora: bool = True, _auth: 
         for q in cuotas
         if q["estado"] == "vencida"
     ]
-    antes = sum(v.total for v in vencidas)
     deuda = sum(q["valor_cuota"] for q in cuotas if q["estado"] != "vencida")
 
-    def opcion(abono: int) -> OpcionAbono:
-        abono = min(abono, deuda)
-        return OpcionAbono(abono=abono, total=antes + abono, deuda_despues=deuda - abono)
+    def opcion(disponible: int, n: int) -> OpcionAbono:
+        abono = min(disponible, deuda)
+        return OpcionAbono(
+            abono=abono,
+            total=sum(v.total for v in vencidas[:n]) + abono,
+            deuda_despues=deuda + sum(v.capital for v in vencidas[n:]) - abono,
+            n_vencidas=n,
+        )
+
+    resto, n_pagadas = monto, 0
+    for v in vencidas:
+        if v.total > resto:
+            break
+        resto -= v.total
+        n_pagadas += 1
 
     return VistaAbono(
         letra_id=letra_id,
         monto=monto,
         vencidas=vencidas,
-        neto=opcion(monto),
-        entregado=opcion(monto - antes) if monto >= antes else None,
+        neto=opcion(monto, len(vencidas)),
+        entregado=opcion(resto, n_pagadas) if n_pagadas or not vencidas else None,
     )
 
 
