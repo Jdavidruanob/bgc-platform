@@ -13,6 +13,7 @@ from coop_contracts.respuestas import (
 from coop_core.repositories.notificaciones_repo import NotificacionesRepository
 from fastapi import APIRouter
 
+from coop_api import notificaciones_wire
 from coop_api.deps import AuthDep, DbDep
 
 router = APIRouter(prefix="/notificaciones", tags=["notificaciones"])
@@ -25,7 +26,7 @@ def _nombre(r: dict[str, object]) -> str:
 @router.get("/pendientes")
 def get_pendientes(db: DbDep, _auth: AuthDep) -> NotificacionesPendientesResponse:
     repo = NotificacionesRepository(db)
-    rows = repo.find_pending()
+    rows = [notificaciones_wire.completar(db, r) for r in repo.find_pending()]
     notifs = [
         NotificacionPendiente(
             id=int(r["id"]),

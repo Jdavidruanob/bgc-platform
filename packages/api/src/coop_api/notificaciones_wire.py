@@ -37,6 +37,7 @@ from coop_core.utils.telefono import derivar_whatsapp_e164
 from coop_api import mensajes_recibo
 from coop_api.mensajes_recibo import MensajeRecibo
 from coop_api.recibos import wire as recibos_wire
+from coop_api.recibos.generador import LineaAporte, LineaPago, SocioBasico
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,8 @@ _CIERRE = "¡Que tengas un excelente día!"
 # Palabra genérica para {{2}} de la plantilla sencilla ("Aqui tienes tu {{2}}."),
 # según el tipo de documento adjunto.
 _DOCUMENTO_POR_TIPO = {"recibo": "recibo", "liquidacion": "liquidación"}
+
+_SIN_SOCIO = SocioBasico("", "")  # el mensaje no nombra a los socios de cada línea
 
 
 def _primer_nombre(nombres: Any) -> str:
@@ -91,12 +94,14 @@ def _encolar(
     else:
         nombre = _primer_nombre(socio.get("nombres")) or "socio"
         texto = mensaje.texto(nombre)
-        detalle = json.dumps(
-            {"tipo": mensaje.tipo, "variables": mensaje.con_nombre(nombre)}, ensure_ascii=False
-        )
+        detalle = _detalle(mensaje, nombre)
     # Se crea como BORRADOR: no se envía hasta que el administrador lo apruebe
     # desde el chat del bot (ver ADR-010 y el flujo de confirmación).
     repo.create(socio_id, numero, texto, documento_tipo, documento_id, detalle, estado="borrador")
+
+
+def _detalle(mensaje: MensajeRecibo, nombre: str) -> str:
+    return json.dumps({"tipo": mensaje.tipo, "variables": mensaje.con_nombre(nombre)}, ensure_ascii=False)
 
 
 def _armar(constructor: Callable[[], MensajeRecibo]) -> MensajeRecibo | None:
@@ -179,3 +184,76 @@ def notificar_credito_nuevo(db: DbConnection, resultado: dict[str, Any]) -> None
     for s in resultado["socios"]:
         socio_id = int(s["id"])
         _encolar(repo, socio_id, _socio_por_id(db, socio_id), "liquidacion", letra_id, mensaje)
+
+
+def completar(db: DbConnection, notificacion: dict[str, Any]) -> dict[str, Any]:
+    """Los recibos que se envían desde la app de escritorio se encolan sin los
+    datos de la plantilla (`detalle` = "recibo"): se arman aquí con lo guardado,
+    para que también lleguen con la imagen. Si no se puede, queda como estaba y
+    se manda la plantilla sencilla con el PDF. Las liquidaciones no se tocan:
+    van solo en PDF."""
+    if notificacion.get("detalle") != "recibo" or notificacion.get("documento_id") is None:
+        return notificacion
+    try:
+        mensaje = _mensaje_de_recibo_guardado(db, int(notificacion["documento_id"]))
+    except Exception:
+        logger.exception("No se pudieron armar los datos de la notificación %s", notificacion["id"])
+        return notificacion
+    if mensaje is None:
+        return notificacion
+    nombre = _primer_nombre(notificacion.get("nombres")) or "socio"
+    return {**notificacion, "texto": mensaje.texto(nombre), "detalle": _detalle(mensaje, nombre)}
+
+
+def _mensaje_de_recibo_guardado(db: DbConnection, recibo_id: int) -> MensajeRecibo | None:
+    cursor = db.cursor()
+    cursor.execute(
+        """
+        SELECT d.tipo_operacion, d.monto, d.credito_letra, d.nro_cuota, c.no_cuotas
+        FROM detalle_recibo d
+        LEFT JOIN creditos c ON c.letra = d.credito_letra
+        WHERE d.recibo_id = %s
+        ORDER BY d.id
+        """,
+        (recibo_id,),
+    )
+    aportes: list[LineaAporte] = []
+    retiros: list[int] = []
+    letras: dict[int, dict[str, Any]] = {}
+    for tipo, monto, letra, nro_cuota, no_cuotas in cursor.fetchall():
+        if tipo == "aporte":
+            aportes.append(LineaAporte(_SIN_SOCIO, int(monto), 0, 0))
+        elif tipo == "retiro":
+            retiros.append(int(monto))
+        elif tipo in ("pago_credito", "abono_capital"):
+            datos = letras.setdefault(int(letra), {"total": 0, "cuotas": [], "de": int(no_cuotas or 0)})
+            datos["total"] += int(monto)
+            if tipo == "pago_credito" and nro_cuota:
+                datos["cuotas"].append(int(nro_cuota))
+        else:
+            return None  # salario o devolución total: no tienen plantilla propia
+
+    # El mensaje solo usa el total de cada letra (capital + interés + mora), que
+    # es lo que guarda `monto`; por eso va completo en un solo campo.
+    pagos = [
+        LineaPago(
+            socio=_SIN_SOCIO,
+            letra_id=letra,
+            nro_cuota_inicio=min(d["cuotas"], default="ABONO"),
+            nro_cuota_fin=max(d["cuotas"], default="ABONO"),
+            total_cuotas_letra=d["de"],
+            saldo_capital_antes=0,
+            abono_capital=d["total"],
+            interes=0,
+            saldo_capital_despues=0,
+        )
+        for letra, d in letras.items()
+    ]
+    numero = numero_de_recibo(db, recibo_id)
+    if retiros:
+        return None if aportes or pagos else mensajes_recibo.mensaje_retiro(numero, sum(retiros))
+    if aportes and pagos:
+        return mensajes_recibo.mensaje_combinado(numero, aportes, pagos)
+    if aportes:
+        return mensajes_recibo.mensaje_aporte(numero, aportes)
+    return mensajes_recibo.mensaje_pago(numero, pagos) if pagos else None
