@@ -40,7 +40,7 @@ def test_fecha_de_recibo(repos: dict[str, Any]) -> None:
     assert fecha_de_recibo(repos["conn"], 9999) is None
 
 
-def test_vencida_cuenta_diez_dias_desde_la_referencia() -> None:
+def test_vencida_cuenta_diez_dias_desde_su_fecha() -> None:
     assert not fecha_mod.esta_vencida("2024-01-01", date(2024, 1, 10))
     assert fecha_mod.esta_vencida("2024-01-01", date(2024, 1, 11))
     assert fecha_mod.fecha_limite_vencida(date(2024, 1, 11)) == "2024-01-01"

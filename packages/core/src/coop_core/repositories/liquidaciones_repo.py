@@ -45,28 +45,6 @@ class LiquidacionesRepository:
         cols = [d[0] for d in cursor.description]
         return [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
 
-    def find_pending_with_reference(self, letra_id: int) -> list[dict[str, Any]]:
-        """Como `find_pending`, con `fecha_referencia`: el vencimiento de la
-        cuota ANTERIOR (o el inicio del crédito si es la #1). Los días de plazo
-        para tomar una cuota como vencida se cuentan desde esa fecha."""
-        cursor = self._conn.cursor()
-        cursor.execute(
-            """
-            SELECT l.nro_cuota, l.fecha_vencimiento, l.valor_cuota, l.interes_mes,
-                   l.cuota_mensual, l.saldo_capital, COALESCE(l.mora_exenta, 0) AS mora_exenta,
-                   COALESCE(prev.fecha_vencimiento, c.fecha_inicio) AS fecha_referencia
-            FROM liquidaciones l
-            JOIN creditos c ON c.letra = l.credito_letra
-            LEFT JOIN liquidaciones prev
-              ON prev.credito_letra = l.credito_letra AND prev.nro_cuota = l.nro_cuota - 1
-            WHERE l.credito_letra = %s AND l.fecha_pago IS NULL
-            ORDER BY l.nro_cuota ASC
-            """,
-            (letra_id,),
-        )
-        cols = [d[0] for d in cursor.description]
-        return [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
-
     def find_all_by_letra(self, letra_id: int) -> list[dict[str, Any]]:
         """Todas las cuotas (pagadas y pendientes) con su fecha_pago, para la
         liquidación actual que muestra el estado del crédito."""
@@ -195,24 +173,21 @@ class LiquidacionesRepository:
         row_base = cursor.fetchone()
         amortizacion_fija = int(row_base[0]) if row_base else (capital_original // no_cuotas_originales)
 
-        # El plazo de vencida se cuenta desde el vencimiento de la cuota ANTERIOR
-        # (o el inicio del crédito si es la #1), igual que en BGC-software.
         cursor.execute(
             """
-            SELECT l.id, l.valor_cuota,
-                   COALESCE(prev.fecha_vencimiento, c.fecha_inicio) AS fecha_referencia
-            FROM liquidaciones l
-            JOIN creditos c ON c.letra = l.credito_letra
-            LEFT JOIN liquidaciones prev
-              ON prev.credito_letra = l.credito_letra AND prev.nro_cuota = l.nro_cuota - 1
-            WHERE l.credito_letra = %s AND l.fecha_pago IS NULL
-            ORDER BY l.nro_cuota
+            SELECT id, valor_cuota, fecha_vencimiento, nro_cuota, COALESCE(mora_exenta, 0)
+            FROM liquidaciones
+            WHERE credito_letra = %s AND fecha_pago IS NULL
+            ORDER BY nro_cuota
             """,
             (letra_id,),
         )
-        pendientes_ref = cursor.fetchall()
-        vencidas = [r for r in pendientes_ref if str(r[2])[:10] <= limite]
-        futuras_ids = [int(r[0]) for r in pendientes_ref if str(r[2])[:10] > limite]
+        pendientes = cursor.fetchall()
+        vencidas = [r for r in pendientes if str(r[2])[:10] <= limite]
+        futuras = [r for r in pendientes if str(r[2])[:10] > limite]
+        futuras_ids = [int(r[0]) for r in futuras]
+        # Las futuras se vuelven a crear: la marca del operador no se puede perder.
+        marcadas = {int(r[3]) for r in futuras if r[4]}
         capital_en_vencidas = sum(int(v[1]) for v in vencidas)
         capital_para_futuro = max(saldo_real_nuevo - capital_en_vencidas, 0)
 
@@ -272,6 +247,7 @@ class LiquidacionesRepository:
                     int(int_mes),
                     int(cuota_total),
                     int(saldo_final_row),
+                    int(nro_start in marcadas),
                 )
             )
             saldo_iter -= cap_pago
@@ -282,8 +258,8 @@ class LiquidacionesRepository:
             INSERT INTO liquidaciones
                 (credito_letra, nro_cuota, fecha_vencimiento, valor_cuota, interes_mes,
                  cuota_mensual, saldo_capital, interes_mora, mora_aplicada,
-                 notif_prev_enviada, notif_venc_enviada, fecha_pago)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, 0, 0, 0, 0, NULL)
+                 notif_prev_enviada, notif_venc_enviada, fecha_pago, mora_exenta)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 0, 0, 0, 0, NULL, %s)
             """,
             nuevas_cuotas,
         )

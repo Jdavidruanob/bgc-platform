@@ -1,17 +1,24 @@
 from datetime import datetime
+from typing import Annotated, Any
 
 from coop_contracts.respuestas import (
     CreditoDetalle,
     CreditoSocio,
     CuotaPendiente,
     CuotasPendientesResponse,
+    CuotaVencidaAbono,
+    OpcionAbono,
+    VistaAbono,
 )
+from coop_core.repositories.auxiliar_repo import AuxiliarRepository
+from coop_core.repositories.config_repo import ConfigRepository
 from coop_core.repositories.creditos_repo import CreditosRepository
 from coop_core.repositories.liquidaciones_repo import LiquidacionesRepository
 from coop_core.repositories.socios_repo import SociosRepository
 from coop_core.services.amortization import build_cuotas_pendientes_detalle
+from coop_core.services.pago_service import PagoService
 from coop_core.utils.fecha import get_hoy
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse, Response
 
 from coop_api.deps import AuthDep, DbDep
@@ -69,8 +76,6 @@ def get_cuotas_pendientes(
         return not_found("LETRA_NO_ENCONTRADA", f"No existe un crédito con letra {letra_id}.")
 
     liquidaciones_repo = LiquidacionesRepository(db)
-    from coop_core.repositories.config_repo import ConfigRepository
-
     config_repo = ConfigRepository(db)
     tasa_mora = float(config_repo.get("porcentaje_mora") or "0.02")
     hoy = get_hoy()
@@ -95,6 +100,43 @@ def get_cuotas_pendientes(
         letra_id=letra_id,
         deuda_total_actual=deuda_total,
         cuotas_pendientes=cuotas,
+    )
+
+
+@router.get("/{letra_id}/abono", response_model=None)
+def get_vista_abono(
+    letra_id: int,
+    db: DbDep,
+    _auth: AuthDep,
+    monto: Annotated[int, Query(gt=0)],
+    cobrar_mora: bool = True,
+) -> VistaAbono | JSONResponse:
+    """Qué pasaría con un abono a capital, para mostrarlo antes de confirmarlo.
+    Solo lee: no registra nada."""
+    creditos_repo = CreditosRepository(db)
+    if creditos_repo.find_by_letra(letra_id) is None:
+        return not_found("LETRA_NO_ENCONTRADA", f"No existe un crédito con letra {letra_id}.")
+    svc = PagoService(db, LiquidacionesRepository(db), AuxiliarRepository(db), ConfigRepository(db))
+    vista = svc.vista_abono({"nombres": "", "apellidos": ""}, letra_id, monto, cobrar_mora)
+
+    def opcion(op: dict[str, Any]) -> OpcionAbono:
+        return OpcionAbono(abono=op["capital_puro"], total=op["total"], deuda_despues=op["deuda_despues"])
+
+    return VistaAbono(
+        letra_id=letra_id,
+        monto=monto,
+        vencidas=[
+            CuotaVencidaAbono(
+                nro_cuota=int(v["data"]["nro_cuota"]),
+                capital=int(v["data"]["valor_cuota"]),
+                interes=int(v["data"]["interes_mes"]),
+                mora=v["mora"],
+                total=v["costo_total"],
+            )
+            for v in vista["neto"]["vencidas"]
+        ],
+        neto=opcion(vista["neto"]),
+        entregado=opcion(vista["entregado"]) if vista["entregado"] else None,
     )
 
 

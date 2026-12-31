@@ -34,6 +34,7 @@ from coop_contracts.respuestas import (
     CuotaAmortizacion,
     CuotaPendiente,
     CuotasPendientesResponse,
+    CuotaVencidaAbono,
     DevolucionTotalRequest,
     DevolucionTotalResponse,
     DocumentoNotificacionRequest,
@@ -51,6 +52,7 @@ from coop_contracts.respuestas import (
     MiembroFamilia,
     NotificacionesPendientesResponse,
     NotificacionPendiente,
+    OpcionAbono,
     PagoResultItem,
     PagosRequest,
     PagosResponse,
@@ -64,6 +66,7 @@ from coop_contracts.respuestas import (
     SocioRef,
     SocioSearchItem,
     SociosSearchResponse,
+    VistaAbono,
     VistaEliminarRecibo,
 )
 
@@ -303,6 +306,36 @@ def get_cuotas_pendientes(letra_id: int, _auth: AuthDep = None) -> CuotasPendien
         letra_id=letra_id,
         deuda_total_actual=deuda_total,
         cuotas_pendientes=cuotas,
+    )
+
+
+@app.get("/creditos/{letra_id}/abono")
+def get_vista_abono(letra_id: int, monto: int, cobrar_mora: bool = True, _auth: AuthDep = None) -> VistaAbono:
+    cuotas = _find_credito(letra_id)["cuotas_pendientes"]
+    vencidas = [
+        CuotaVencidaAbono(
+            nro_cuota=q["nro_cuota"],
+            capital=q["valor_cuota"],
+            interes=q["interes_mes"],
+            mora=q["mora_estimada"] if cobrar_mora else 0,
+            total=q["cuota_mensual"] + (q["mora_estimada"] if cobrar_mora else 0),
+        )
+        for q in cuotas
+        if q["estado"] == "vencida"
+    ]
+    antes = sum(v.total for v in vencidas)
+    deuda = sum(q["valor_cuota"] for q in cuotas if q["estado"] != "vencida")
+
+    def opcion(abono: int) -> OpcionAbono:
+        abono = min(abono, deuda)
+        return OpcionAbono(abono=abono, total=antes + abono, deuda_despues=deuda - abono)
+
+    return VistaAbono(
+        letra_id=letra_id,
+        monto=monto,
+        vencidas=vencidas,
+        neto=opcion(monto),
+        entregado=opcion(monto - antes) if monto >= antes else None,
     )
 
 

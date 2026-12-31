@@ -72,20 +72,27 @@ def prepare_abono(
     liquidaciones: LiquidacionesRepository,
     socio_data: dict[str, Any],
     letra_id: int,
-    dinero_abono: int,
+    monto: int,
     hoy: date,
     tasa_mora: float,
     cobrar_mora: bool = True,
+    es_total: bool = False,
 ) -> dict[str, Any]:
+    """Calcula un abono a capital. Las cuotas vencidas se pagan antes, completas
+    (capital + interés + mora).
+
+    `es_total=False`: `monto` es el abono NETO y las vencidas se cobran aparte.
+    `es_total=True`: `monto` es todo lo que entrega el socio; primero salen las
+    vencidas y el resto es el abono.
+    """
     nombre = f"{socio_data['nombres']} {socio_data['apellidos']}"
-    pendientes = liquidaciones.find_pending_with_reference(letra_id)
     vencidas: list[dict[str, Any]] = []
-    for cuota in pendientes:
+    for cuota in liquidaciones.find_pending(letra_id):
         # Una cuota marcada a mano en la liquidación NO es vencida, sin importar
         # la fecha: la marca del operador es la que manda.
         if cuota["mora_exenta"]:
             continue
-        if not esta_vencida(cuota["fecha_referencia"], hoy):
+        if not esta_vencida(cuota["fecha_vencimiento"], hoy):
             break
         base = int(cuota["valor_cuota"]) + int(cuota["interes_mes"])
         mora = (
@@ -95,48 +102,57 @@ def prepare_abono(
         )
         vencidas.append({"data": cuota, "costo_total": base + mora, "monto_base": base, "mora": mora})
 
-    # El abono a capital dicho nunca se reduce: primero salda el CAPITAL de las
-    # cuotas vencidas (en orden, porque ya se deben) y lo que sobra es el abono
-    # real a cuotas futuras. El interés (y la mora) de cada vencida se cobra
-    # aparte, encima, jamás restado de lo dicho.
-    temp_capital = dinero_abono
-    for i, v in enumerate(vencidas):
-        capital_cuota = int(v["data"]["valor_cuota"])
-        if temp_capital < capital_cuota:
-            if i == 0:
-                raise ValueError(
-                    f"Abono insuficiente para {nombre} (Letra {letra_id}): "
-                    f"no cubre el capital (${capital_cuota:,}) de la cuota "
-                    f"vencida #{v['data']['nro_cuota']}."
-                )
-            raise ValueError(
-                f"Abono incompleto en letra {letra_id} para {nombre}. "
-                f"No alcanza para cubrir el capital de la cuota vencida #{v['data']['nro_cuota']}."
-            )
-        temp_capital -= capital_cuota
+    total_vencidas = sum(int(v["costo_total"]) for v in vencidas)
+    if es_total and monto < total_vencidas:
+        motivo = "insuficiente" if monto < int(vencidas[0]["costo_total"]) else "incompleto"
+        raise ValueError(
+            f"Abono {motivo} para {nombre} (Letra {letra_id}): entrega {_pesos(monto)} y las "
+            f"cuotas vencidas suman {_pesos(total_vencidas)}. Hay que pagarlas antes de abonar."
+        )
 
     deuda = liquidaciones.get_current_debt(letra_id)
-    cap_vencidas = sum(int(v["data"]["valor_cuota"]) for v in vencidas)
-    capital_puro = min(temp_capital, deuda - cap_vencidas)
+    deuda_futura = max(deuda - sum(int(v["data"]["valor_cuota"]) for v in vencidas), 0)
+    capital_puro = min(monto - total_vencidas if es_total else monto, deuda_futura)
 
-    cap_total_aplicado = capital_puro + cap_vencidas
     mensajes: list[str] = []
-    if cap_total_aplicado > 0:
-        mensajes.append(f"Abono Capital: ${cap_total_aplicado:,}")
     for v in vencidas:
-        interes = int(v["data"]["interes_mes"])
-        etiqueta = f"Cuota #{v['data']['nro_cuota']} vencida: se cobra su interés ${interes:,}"
+        detalle = f"{_pesos(v['data']['valor_cuota'])} + {_pesos(v['data']['interes_mes'])} de interés"
         if v["mora"] > 0:
-            etiqueta += f" + ${v['mora']:,} de mora"
-        mensajes.append(etiqueta)
+            detalle += f" + {_pesos(v['mora'])} de mora"
+        mensajes.append(f"Cuota #{v['data']['nro_cuota']} vencida: {_pesos(v['costo_total'])} ({detalle})")
+    mensajes.append(f"Abono a capital: {_pesos(capital_puro)}")
     return {
         "tipo": "ABONO_CASCADA",
         "socio_data": socio_data,
         "letra_id": letra_id,
         "vencidas": vencidas,
         "capital_puro": capital_puro,
+        "total": total_vencidas + capital_puro,
+        "deuda_despues": deuda_futura - capital_puro,
         "mensajes": mensajes,
     }
+
+
+def validar_sin_cuotas_repetidas(ops: list[dict[str, Any]]) -> None:
+    """Un abono ya cobra las vencidas: si otra fila del mismo recibo también las
+    paga, el socio las pagaría dos veces."""
+    vistas: set[tuple[int, int]] = set()
+    for op in ops:
+        if op["tipo"] == "ABONO_CASCADA":
+            numeros = [int(v["data"]["nro_cuota"]) for v in op["vencidas"]]
+        else:
+            numeros = [int(it["nro"]) for it in op["items"]]
+        for nro in numeros:
+            if (op["letra_id"], nro) in vistas:
+                raise ValueError(
+                    f"La cuota #{nro} de la letra {op['letra_id']} se está cobrando dos veces en este "
+                    "recibo. Si es un abono a capital, él mismo ya cobra las cuotas vencidas."
+                )
+            vistas.add((op["letra_id"], nro))
+
+
+def _pesos(monto: int) -> str:
+    return f"${int(monto):,}".replace(",", ".")
 
 
 def execute_pago_op(

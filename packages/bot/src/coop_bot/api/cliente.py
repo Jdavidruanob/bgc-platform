@@ -39,6 +39,7 @@ from coop_contracts.respuestas import (
     SalarioResponse,
     SocioDetalle,
     SociosSearchResponse,
+    VistaAbono,
     VistaEliminarRecibo,
 )
 from pydantic import BaseModel
@@ -133,6 +134,11 @@ class ApiClient:
     async def get_credito(self, letra_id: int) -> CreditoDetalle:
         """Detalle del crédito por letra (incluye sus socios). La letra es única."""
         return await self._get(f"/creditos/{letra_id}", {}, CreditoDetalle)
+
+    async def get_vista_abono(self, letra_id: int, monto: int, cobrar_mora: bool) -> VistaAbono:
+        """Qué pasaría con un abono a capital (cuotas vencidas y total). No registra nada."""
+        params = {"monto": monto, "cobrar_mora": "true" if cobrar_mora else "false"}
+        return await self._get(f"/creditos/{letra_id}/abono", params, VistaAbono)
 
     async def get_proxima_letra(self) -> int:
         """Número de letra que tomaría el próximo crédito (informativo)."""

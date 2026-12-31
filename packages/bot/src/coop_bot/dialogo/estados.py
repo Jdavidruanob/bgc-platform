@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import logging
+import re
 from collections import deque
 from collections.abc import Awaitable
 from dataclasses import dataclass, field
@@ -59,6 +60,7 @@ from coop_contracts.respuestas import (
     RetirosRequest,
     SalarioRequest,
     SocioSearchItem,
+    VistaAbono,
     VistaEliminarRecibo,
 )
 
@@ -102,6 +104,8 @@ class EstadoDialogo(StrEnum):
     ESPERANDO_MENSAJE = "esperando_mensaje"
     PROCESANDO = "procesando"
     ESPERANDO_DESAMBIGUACION = "esperando_desambiguacion"
+    # Abono a capital con cuotas vencidas: ¿el monto es el abono o todo lo entregado?
+    ESPERANDO_MODO_ABONO = "esperando_modo_abono"
     ESPERANDO_CONFIRMACION = "esperando_confirmacion"
     # Tras entregar el comprobante al admin, se le pregunta si lo manda al socio.
     ESPERANDO_CONFIRMACION_WPP = "esperando_confirmacion_wpp"
@@ -181,6 +185,10 @@ class PagoResuelto:
     abono_capital: int
     # False = el operador dijo "sin mora": no se cobra mora a este pago.
     cobrar_mora: bool = True
+    # Solo abonos a capital: qué cuotas vencidas cobra antes y cuánto suma todo.
+    vista: VistaAbono | None = None
+    # None = falta preguntar si el monto es el abono neto o todo lo que entrega.
+    abono_es_total: bool | None = None
 
 
 @dataclass
@@ -283,6 +291,22 @@ class MaquinaEstados:
         if pendiente.tipo == "socio":
             return await self._recibir_seleccion_socio(pendiente, texto)
         return await self._recibir_seleccion_letra(pendiente, texto)
+
+    async def recibir_modo_abono(self, texto: str) -> RespuestaDialogo:
+        """Respuesta a «¿los $X son solo el abono o todo lo que entrega?»."""
+        if _es_negacion(texto):
+            return self._cancelar("Operación cancelada. No se guardó nada.")
+        pago = self._abono_por_definir()
+        if pago is None:
+            return self._cancelar("Ocurrió un problema con el abono. Intenta de nuevo.")
+        es_total = _parsear_modo_abono(texto)
+        if es_total is None:
+            return RespuestaDialogo(
+                texto=f"No entendí tu respuesta. Responde 1 o 2.\n\n{_pregunta_modo_abono(pago)}",
+                requiere_timeout=True,
+            )
+        pago.abono_es_total = es_total
+        return self._preguntar_o_confirmar_plan()
 
     async def recibir_confirmacion(self, texto: str) -> RespuestaDialogo:
         if _es_negacion(texto):
@@ -597,6 +621,28 @@ class MaquinaEstados:
             recibi_de_id=recibi_de_id,
             recibi_de_nombre=recibi_de_nom,
         )
+        for p in pagos:
+            if p.abono_capital > 0:
+                try:
+                    p.vista = await self.cliente.get_vista_abono(p.letra_id, p.abono_capital, p.cobrar_mora)
+                except ApiError as exc:
+                    return self._cancelar(exc.mensaje)
+                # Solo se pregunta si hay de verdad dos formas de hacerlo.
+                if not p.vista.vencidas or p.vista.entregado is None:
+                    p.abono_es_total = False
+        return self._preguntar_o_confirmar_plan()
+
+    def _abono_por_definir(self) -> PagoResuelto | None:
+        plan = self.sesion.plan
+        pagos = plan.pagos if plan is not None else []
+        return next((p for p in pagos if p.vista is not None and p.abono_es_total is None), None)
+
+    def _preguntar_o_confirmar_plan(self) -> RespuestaDialogo:
+        assert self.sesion.plan is not None
+        pago = self._abono_por_definir()
+        if pago is not None:
+            self.sesion.estado = EstadoDialogo.ESPERANDO_MODO_ABONO
+            return RespuestaDialogo(texto=_pregunta_modo_abono(pago), requiere_timeout=True)
         texto = _resumen_plan(self.sesion.plan)
         self.sesion.resumen_texto = texto
         self.sesion.estado = EstadoDialogo.ESPERANDO_CONFIRMACION
@@ -908,6 +954,7 @@ class MaquinaEstados:
                 n_cuotas=p.n_cuotas,
                 abono_capital=p.abono_capital,
                 cobrar_mora=p.cobrar_mora,
+                abono_es_total=bool(p.abono_es_total),
             )
             for p in plan.pagos
         ]
@@ -1220,6 +1267,71 @@ def _mensaje_limite(n_aportes: int, n_pagos: int) -> str:
     )
 
 
+def _cuotas_vencidas(vista: VistaAbono) -> str:
+    n = len(vista.vencidas)
+    return "1 cuota vencida" if n == 1 else f"{n} cuotas vencidas"
+
+
+def _lineas_vencidas(vista: VistaAbono) -> list[str]:
+    lineas = []
+    for c in vista.vencidas:
+        detalle = f"{formatear_monto(c.capital)} + {formatear_monto(c.interes)} de interés"
+        if c.mora:
+            detalle += f" + {formatear_monto(c.mora)} de mora"
+        lineas.append(f"• Cuota #{c.nro_cuota}: {formatear_monto(c.total)} ({detalle})")
+    return lineas
+
+
+def _parsear_modo_abono(texto: str) -> bool | None:
+    """True = el monto es todo lo entregado, False = es el abono neto."""
+    indice = parsear_seleccion(texto, 2)
+    if indice is not None:
+        return indice == 1
+    palabras = set(re.findall(r"\w+", texto.lower()))
+    es_neto, es_total = bool(palabras & {"abono", "neto", "neta"}), bool(palabras & {"todo", "total"})
+    return es_total if es_neto != es_total else None
+
+
+def _pregunta_modo_abono(pago: PagoResuelto) -> str:
+    vista = pago.vista
+    assert vista is not None and vista.entregado is not None
+    monto = formatear_monto(vista.monto)
+    resto = (
+        f"se abonan {formatear_monto(vista.entregado.abono)}"
+        if vista.entregado.abono
+        else "no sobra nada para abonar"
+    )
+    return "\n".join(
+        [
+            f"La letra {pago.letra_id} ({pago.nombre_socio}) tiene {_cuotas_vencidas(vista)}, "
+            "que se paga antes de abonar:",
+            *_lineas_vencidas(vista),
+            "",
+            f"¿Qué son los {monto}?",
+            f"1. Solo el abono: entrega {formatear_monto(vista.neto.total)} en total y "
+            f"{formatear_monto(vista.neto.abono)} bajan la deuda.",
+            f"2. Todo lo que entrega: se paga lo vencido y {resto}.",
+        ]
+    )
+
+
+def _detalle_abono(pago: PagoResuelto) -> list[str]:
+    """Líneas de la confirmación para un abono: qué se cobra y cómo queda la deuda."""
+    vista = pago.vista
+    if vista is None:
+        return []
+    opcion = vista.entregado if pago.abono_es_total and vista.entregado is not None else vista.neto
+    lineas = []
+    if vista.vencidas:
+        lineas += [f"  Antes paga {_cuotas_vencidas(vista)}:", *(f"  {x}" for x in _lineas_vencidas(vista))]
+        lineas.append(f"  Total a recibir: {formatear_monto(opcion.total)}")
+    if opcion.deuda_despues == 0:
+        lineas.append(f"  Con {formatear_monto(opcion.total)} queda pagada toda la deuda.")
+    else:
+        lineas.append(f"  La deuda queda en {formatear_monto(opcion.deuda_despues)}")
+    return lineas
+
+
 def _resumen_plan(plan: PlanRecibo) -> str:
     lineas = [f"Recibí de: {plan.recibi_de_nombre}"]
     if plan.aportes:
@@ -1232,9 +1344,14 @@ def _resumen_plan(plan: PlanRecibo) -> str:
             if p.n_cuotas > 0:
                 modo = f"{p.n_cuotas} cuota(s)"
             else:
-                modo = f"abono a capital de {formatear_monto(p.abono_capital)}"
+                abono = p.abono_capital
+                if p.vista is not None:
+                    total = p.vista.entregado if p.abono_es_total else None
+                    abono = (total or p.vista.neto).abono
+                modo = f"abono a capital de {formatear_monto(abono)}"
             sin_mora = " — SIN mora" if not p.cobrar_mora else ""
             lineas.append(f"- Letra {p.letra_id} ({p.nombre_socio}): {modo}{sin_mora}")
+            lineas += _detalle_abono(p)
     lineas.append("")
     lineas.append(PROMPT_CONFIRMACION)
     return "\n".join(lineas)

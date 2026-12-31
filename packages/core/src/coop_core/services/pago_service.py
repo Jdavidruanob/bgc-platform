@@ -4,7 +4,12 @@ from coop_core.db.connection import DbConnection
 from coop_core.repositories.auxiliar_repo import AuxiliarRepository
 from coop_core.repositories.config_repo import ConfigRepository
 from coop_core.repositories.liquidaciones_repo import LiquidacionesRepository
-from coop_core.services._pago_ops import execute_pago_op, prepare_abono, prepare_cuotas
+from coop_core.services._pago_ops import (
+    execute_pago_op,
+    prepare_abono,
+    prepare_cuotas,
+    validar_sin_cuotas_repetidas,
+)
 from coop_core.utils.fecha import get_hoy, get_hoy_str
 
 
@@ -20,6 +25,23 @@ class PagoService:
         self._liquidaciones = liquidaciones
         self._auxiliar = auxiliar
         self._config = config
+
+    def vista_abono(
+        self, socio_data: dict[str, Any], letra_id: int, monto: int, cobrar_mora: bool = True
+    ) -> dict[str, Any]:
+        """Calcula un abono de las dos formas posibles, sin escribir nada.
+        `entregado` es None si el monto no alcanza para las cuotas vencidas."""
+        tasa_mora = float(self._config.get("porcentaje_mora") or "0.02")
+        hoy = get_hoy()
+
+        def calcular(es_total: bool) -> dict[str, Any]:
+            return prepare_abono(
+                self._liquidaciones, socio_data, letra_id, monto, hoy, tasa_mora, cobrar_mora, es_total
+            )
+
+        neto = calcular(es_total=False)
+        alcanza = monto >= sum(int(v["costo_total"]) for v in neto["vencidas"])
+        return {"neto": neto, "entregado": calcular(es_total=True) if alcanza else None}
 
     def register(
         self,
@@ -76,12 +98,21 @@ class PagoService:
             else:
                 ops_pendientes.append(
                     prepare_abono(
-                        self._liquidaciones, socio_data, letra_id, abono_capital, hoy, tasa_mora, cobrar_mora
+                        self._liquidaciones,
+                        socio_data,
+                        letra_id,
+                        abono_capital,
+                        hoy,
+                        tasa_mora,
+                        cobrar_mora,
+                        bool(item.get("abono_es_total", False)),
                     )
                 )
 
         if not ops_pendientes:
             raise ValueError("No hay operaciones válidas para registrar.")
+
+        validar_sin_cuotas_repetidas(ops_pendientes)
 
         cursor = self._conn.cursor()
         try:

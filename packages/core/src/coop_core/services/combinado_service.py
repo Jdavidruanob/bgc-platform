@@ -5,7 +5,12 @@ from coop_core.db.connection import DbConnection
 from coop_core.repositories.auxiliar_repo import AuxiliarRepository
 from coop_core.repositories.config_repo import ConfigRepository
 from coop_core.repositories.liquidaciones_repo import LiquidacionesRepository
-from coop_core.services._pago_ops import execute_pago_op, prepare_abono, prepare_cuotas
+from coop_core.services._pago_ops import (
+    execute_pago_op,
+    prepare_abono,
+    prepare_cuotas,
+    validar_sin_cuotas_repetidas,
+)
 from coop_core.utils.fecha import get_hoy, get_hoy_str
 
 
@@ -95,9 +100,18 @@ class CombinadoService:
             else:
                 ops_pendientes.append(
                     prepare_abono(
-                        self._liquidaciones, socio_data, letra_id, abono_capital, hoy, tasa_mora, cobrar_mora
+                        self._liquidaciones,
+                        socio_data,
+                        letra_id,
+                        abono_capital,
+                        hoy,
+                        tasa_mora,
+                        cobrar_mora,
+                        bool(item.get("abono_es_total", False)),
                     )
                 )
+
+        validar_sin_cuotas_repetidas(ops_pendientes)
 
         cursor = self._conn.cursor()
         try:

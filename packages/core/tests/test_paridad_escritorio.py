@@ -69,36 +69,34 @@ def test_cuota_marcada_mora_exenta_no_cobra_mora(repos: dict[str, Any]) -> None:
 
 def test_abono_ignora_cuota_marcada_mora_exenta(repos: dict[str, Any]) -> None:
     """Con la cuota 1 exenta no es vencida: el abono no está obligado a cubrirla."""
-    fecha_mod.set_fecha_simulada(date(2024, 2, 4))
+    fecha_mod.set_fecha_simulada(date(2024, 2, 15))
     sid, letra, sd = _credito(repos)
     repos["conn"].cursor().execute(
         "UPDATE liquidaciones SET mora_exenta = 1 WHERE credito_letra = %s AND nro_cuota = 1", (letra,)
     )
-    # 50.000 no alcanza para el capital de una cuota vencida (100.000) pero sí
-    # como abono puro, porque la cuota 1 no cuenta como vencida.
     r = _pago(repos).register(sid, [{"socio_data": sd, "letra_id": letra, "abono_capital": 50_000}])
     assert r["pagos"][0]["valor_capital_consolidado"] == 50_000
 
 
-def test_plazo_de_vencida_cuenta_desde_la_cuota_anterior(repos: dict[str, Any]) -> None:
-    """La cuota 1 tiene como referencia el inicio del crédito (2024-01-01): antes
-    del 2024-01-11 no es vencida, desde ese día sí (10 días de plazo)."""
+def test_vencida_diez_dias_despues_de_su_propia_fecha(repos: dict[str, Any]) -> None:
+    """La cuota 1 es del 2024-02-01: el 10 todavía no es vencida, el 11 sí."""
     sid, letra, sd = _credito(repos)
-    fecha_mod.set_fecha_simulada(date(2024, 1, 10))
+    fecha_mod.set_fecha_simulada(date(2024, 2, 10))
     r = _pago(repos).register(sid, [{"socio_data": sd, "letra_id": letra, "abono_capital": 50_000}])
+    assert "cuotas_pagadas" not in r["pagos"][0]
     assert r["pagos"][0]["valor_capital_consolidado"] == 50_000
 
     sid2, letra2, sd2 = _credito(repos)
-    fecha_mod.set_fecha_simulada(date(2024, 1, 11))
-    with pytest.raises(ValueError, match="Abono insuficiente"):
-        _pago(repos).register(sid2, [{"socio_data": sd2, "letra_id": letra2, "abono_capital": 50_000}])
+    fecha_mod.set_fecha_simulada(date(2024, 2, 11))
+    r2 = _pago(repos).register(sid2, [{"socio_data": sd2, "letra_id": letra2, "abono_capital": 50_000}])
+    assert r2["pagos"][0]["cuotas_pagadas"] == [1]
 
 
 def test_abono_deja_un_solo_movimiento_de_caja(repos: dict[str, Any]) -> None:
-    fecha_mod.set_fecha_simulada(date(2024, 2, 4))
+    fecha_mod.set_fecha_simulada(date(2024, 2, 11))
     sid, letra, sd = _credito(repos)
     cuota1 = repos["liquidaciones"].find_pending(letra)[0]
-    abono = int(cuota1["valor_cuota"]) + 10_000
+    abono = 10_000
     r = _pago(repos).register(sid, [{"socio_data": sd, "letra_id": letra, "abono_capital": abono}])
 
     cur = repos["conn"].cursor()
@@ -106,5 +104,5 @@ def test_abono_deja_un_solo_movimiento_de_caja(repos: dict[str, Any]) -> None:
     filas = cur.fetchall()
     assert len(filas) == 1
     assert filas[0][0] == "Abono Capital"
-    # capital de la vencida + extra + interés de la vencida (la mora no va a caja)
-    assert int(filas[0][1]) == abono + int(cuota1["interes_mes"])
+    # abono neto + capital e interés de la vencida (la mora no va a caja)
+    assert int(filas[0][1]) == abono + int(cuota1["valor_cuota"]) + int(cuota1["interes_mes"])

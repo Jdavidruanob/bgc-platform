@@ -33,6 +33,9 @@ class PagoReqItem(BaseModel):
     letra_id: int
     n_cuotas: Annotated[int, Field(ge=0)] = 0
     abono_capital: Annotated[int, Field(ge=0)] = 0
+    # False = `abono_capital` es el abono neto y las cuotas vencidas se cobran
+    # aparte. True = es todo lo que entrega el socio: primero salen las vencidas.
+    abono_es_total: bool = False
     # False = "sin mora": no se cobra mora a las cuotas de este pago. Por defecto
     # se cobra, como en la app de escritorio.
     cobrar_mora: bool = True
@@ -164,6 +167,31 @@ class CuotasPendientesResponse(BaseModel):
     letra_id: int
     deuda_total_actual: int
     cuotas_pendientes: list[CuotaPendiente]
+
+
+class CuotaVencidaAbono(BaseModel):
+    nro_cuota: int
+    capital: int
+    interes: int
+    mora: int
+    total: int
+
+
+class OpcionAbono(BaseModel):
+    abono: int  # lo que baja la deuda, aparte de las cuotas vencidas
+    total: int  # lo que entrega el socio
+    deuda_despues: int
+
+
+class VistaAbono(BaseModel):
+    """Qué pasaría con un abono a capital, sin registrar nada."""
+
+    letra_id: int
+    monto: int
+    vencidas: list[CuotaVencidaAbono]
+    neto: OpcionAbono
+    # Con `monto` como todo lo entregado; None si no alcanza para las vencidas.
+    entregado: OpcionAbono | None
 
 
 class CajaEstado(BaseModel):

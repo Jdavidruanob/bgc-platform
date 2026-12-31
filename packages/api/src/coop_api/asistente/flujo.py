@@ -201,8 +201,10 @@ def _texto_proximos_pagos(db: DbConnection, socio: dict[str, Any], hoy: date) ->
 
     for letra_id in letras:
         cuotas = consultas.cuotas_pendientes_de_letra(db, letra_id, hoy)
-        vencidas = [c for c in cuotas if c["estado"] == "vencida"]
-        futuras = [c for c in cuotas if c["estado"] != "vencida"]
+        # Aquí cuenta la fecha y no el estado: la mora empieza antes de los 10
+        # días con que una cuota pasa a «vencida», y el socio debe verla.
+        vencidas = [c for c in cuotas if c["fecha_vencimiento"] < hoy.isoformat()]
+        futuras = [c for c in cuotas if c["fecha_vencimiento"] >= hoy.isoformat()]
         if not vencidas and not futuras:
             continue
         hubo_alguna = True

@@ -3,6 +3,8 @@ from typing import Any
 
 from dateutil.relativedelta import relativedelta
 
+from coop_core.utils.fecha import esta_vencida
+
 # La cuota vence, y si no se paga dentro de estos días de gracia, empieza a
 # cobrar mora (ej: vence el 1, el 6 ya cobra). Igual que en BGC-software desde
 # el commit b75ae39 — antes de eso ambos daban 1 mes de gracia, sin componer.
@@ -82,7 +84,7 @@ def build_cuotas_pendientes_detalle(
     for c in pendientes:
         mora = calculate_mora(str(c["fecha_vencimiento"]), hoy, int(c["valor_cuota"]), tasa_mora)
         fv = datetime.strptime(str(c["fecha_vencimiento"]), "%Y-%m-%d").date()
-        estado = "vencida" if fv < hoy else ("vigente" if fv == hoy else "futuro")
+        estado = "vencida" if esta_vencida(fv, hoy) else ("vigente" if fv <= hoy else "futuro")
         detalle.append(
             {
                 "nro_cuota": int(c["nro_cuota"]),

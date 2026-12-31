@@ -96,7 +96,7 @@ def test_pago_abono_insuficiente_primera_cuota(repos: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="Abono insuficiente"):
         _make_pago(repos).register(
             recibi_de_id=sid,
-            pagos_input=[{"socio_data": sd, "letra_id": letra, "abono_capital": 100}],
+            pagos_input=[{"socio_data": sd, "letra_id": letra, "abono_capital": 100, "abono_es_total": True}],
         )
     fecha_mod.reset_fecha_normal()
 
@@ -117,7 +117,9 @@ def test_pago_abono_incompleto_segunda_cuota(repos: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="Abono incompleto"):
         _make_pago(repos).register(
             recibi_de_id=sid,
-            pagos_input=[{"socio_data": sd, "letra_id": letra, "abono_capital": abono}],
+            pagos_input=[
+                {"socio_data": sd, "letra_id": letra, "abono_capital": abono, "abono_es_total": True}
+            ],
         )
     fecha_mod.reset_fecha_normal()
 

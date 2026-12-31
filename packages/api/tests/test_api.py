@@ -2,9 +2,11 @@
 
 import json
 import uuid
+from datetime import date
 from typing import Any
 
 import pytest
+from coop_core.utils import fecha
 from fastapi.testclient import TestClient
 
 AUTH = {"Authorization": "Bearer test-secret"}
@@ -1000,3 +1002,35 @@ def test_listar_familias_agrupa_miembros_activos(client: TestClient, socio_pedro
 
     r2 = client.get(f"/socios/{socio_pedro}/familia", headers=AUTH)
     assert r2.json()["nombre"] == "Gómez"
+
+
+# ── Abono a capital: vista previa y las dos formas de registrarlo ─────────────
+
+
+def test_vista_de_abono_coincide_con_lo_que_se_registra(client: TestClient, credito_pedro, socio_pedro):
+    fecha.set_fecha_simulada(date(2025, 2, 11))  # la cuota 1 es del 2025-02-01
+    try:
+        url = f"/creditos/{credito_pedro}/abono"
+        vista = client.get(url, params={"monto": 500_000}, headers=AUTH).json()
+        # 100.000 + 24.000 de interés + 2.000 de mora
+        assert [(c["nro_cuota"], c["total"]) for c in vista["vencidas"]] == [(1, 126_000)]
+        assert vista["neto"] == {"abono": 500_000, "total": 626_000, "deuda_despues": 600_000}
+        assert vista["entregado"] == {"abono": 374_000, "total": 500_000, "deuda_despues": 726_000}
+        poco = client.get(url, params={"monto": 100_000}, headers=AUTH).json()
+        assert poco["entregado"] is None
+
+        pago = {"socio_id": socio_pedro, "letra_id": credito_pedro, "abono_capital": 500_000}
+        r = client.post(
+            "/operaciones/pagos",
+            json={"recibi_de_id": socio_pedro, "pagos": [{**pago, "abono_es_total": True}]},
+            headers=_idem(),
+        )
+        assert r.status_code == 201
+        hecho = r.json()["pagos"][0]
+        assert (hecho["total_pagado"], hecho["saldo_capital_despues"]) == (500_000, 726_000)
+    finally:
+        fecha.reset_fecha_normal()
+
+
+def test_vista_de_abono_letra_inexistente(client: TestClient):
+    assert client.get("/creditos/9999/abono", params={"monto": 1}, headers=AUTH).status_code == 404

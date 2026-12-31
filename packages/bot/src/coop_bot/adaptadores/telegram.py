@@ -57,6 +57,9 @@ _CLAVE_IMPRESIONES = "impresiones"
 # Lo que mandan los botones. Los de sí/no se tratan como si se hubiera escrito.
 _BOTON_SI = "pregunta:si"
 _BOTON_NO = "pregunta:no"
+_BOTON_ABONO_NETO = "pregunta:1"
+_BOTON_ABONO_TOTAL = "pregunta:2"
+_RESPUESTA_BOTON = {_BOTON_SI: "sí", _BOTON_NO: "no", _BOTON_ABONO_NETO: "1", _BOTON_ABONO_TOTAL: "2"}
 _BOTON_IMPRIMIR = "imprimir"
 _INTERVALO_NOTIFICACIONES_SEGUNDOS = 60
 # Colombia no tiene horario de verano: UTC-5 fijo todo el año.
@@ -321,7 +324,7 @@ async def on_boton(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await consulta.answer("Ese mensaje es muy viejo. Pídemelo de nuevo.", show_alert=True)
         return
 
-    if consulta.data in (_BOTON_SI, _BOTON_NO):
+    if consulta.data in _RESPUESTA_BOTON:
         sesion = _obtener_sesion(context, _chat_id(update))
         # Un botón viejo no puede confirmar una operación distinta a la que muestra.
         vigente = _datos_chat(context).get(_CLAVE_PREGUNTA) == mensaje.message_id
@@ -331,7 +334,7 @@ async def on_boton(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             return
         await consulta.answer()
         await _quitar_botones_pregunta(context, mensaje.chat.id)
-        await _procesar_texto_entrante(update, context, "sí" if consulta.data == _BOTON_SI else "no")
+        await _procesar_texto_entrante(update, context, _RESPUESTA_BOTON[consulta.data])
         return
 
     await consulta.answer()
@@ -385,6 +388,8 @@ async def _procesar_texto_entrante(update: Update, context: ContextTypes.DEFAULT
 
     if sesion.estado == EstadoDialogo.ESPERANDO_DESAMBIGUACION:
         respuesta = await maquina.recibir_respuesta_desambiguacion(texto)
+    elif sesion.estado == EstadoDialogo.ESPERANDO_MODO_ABONO:
+        respuesta = await maquina.recibir_modo_abono(texto)
     elif sesion.estado == EstadoDialogo.ESPERANDO_CONFIRMACION:
         respuesta = await maquina.recibir_confirmacion(texto)
     elif sesion.estado == EstadoDialogo.ESPERANDO_CONFIRMACION_WPP:
@@ -518,6 +523,14 @@ def _teclado_pregunta(sesion: SesionDialogo | None) -> InlineKeyboardMarkup | No
     o decir la respuesta sigue funcionando igual."""
     if sesion is None:
         return None
+    if sesion.estado == EstadoDialogo.ESPERANDO_MODO_ABONO:
+        return InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("1. Solo el abono", callback_data=_BOTON_ABONO_NETO)],
+                [InlineKeyboardButton("2. Todo lo que entrega", callback_data=_BOTON_ABONO_TOTAL)],
+                [InlineKeyboardButton("Cancelar", callback_data=_BOTON_NO)],
+            ]
+        )
     if sesion.estado == EstadoDialogo.ESPERANDO_CONFIRMACION_WPP:
         si, no = "Sí, enviar", "No enviar"
     elif sesion.estado != EstadoDialogo.ESPERANDO_CONFIRMACION:

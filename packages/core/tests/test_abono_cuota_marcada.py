@@ -13,7 +13,7 @@ from coop_core.utils import fecha as fecha_mod
 
 @pytest.fixture(autouse=True)
 def _hoy() -> Iterator[None]:
-    fecha_mod.set_fecha_simulada(date(2026, 2, 20))
+    fecha_mod.set_fecha_simulada(date(2026, 3, 20))
     yield
     fecha_mod.reset_fecha_normal()
 
@@ -36,7 +36,7 @@ def _credito(repos: dict[str, Any], marcada: bool) -> tuple[int, dict[str, Any]]
     return letra, {"id": sid, "nombres": "Ana", "apellidos": "Perez"}
 
 
-def _pagar(repos: dict[str, Any], letra: int, socio: dict[str, Any], **pago: int) -> dict[str, Any]:
+def _pagar(repos: dict[str, Any], letra: int, socio: dict[str, Any], **pago: Any) -> dict[str, Any]:
     servicio = PagoService(repos["conn"], repos["liquidaciones"], repos["auxiliar"], repos["config"])
     return servicio.register(socio["id"], [{"socio_data": socio, "letra_id": letra, **pago}])
 
@@ -69,8 +69,54 @@ def test_pagar_despues_la_cuota_marcada_deja_el_mismo_plan(repos: dict[str, Any]
 
 def test_sin_marca_el_abono_cobra_primero_la_vencida(repos: dict[str, Any]) -> None:
     letra, socio = _credito(repos, marcada=False)
-    _pagar(repos, letra, socio, abono_capital=400_000)
+    recibo = _pagar(repos, letra, socio, abono_capital=300_000)
     assert _plan(repos, letra) == PLAN_CORRECTO
+    pago = recibo["pagos"][0]
+    # Neto: los 300.000 van completos a la deuda; la cuota (con su mora) va aparte.
+    assert pago["valor_capital_consolidado"] == 100_000 + 300_000
+    assert (pago["interes_consolidado"], pago["mora_consolidada"]) == (9_000, 2_000)
+
+
+def test_monto_total_paga_primero_la_vencida_y_abona_el_resto(repos: dict[str, Any]) -> None:
+    letra, socio = _credito(repos, marcada=False)
+    recibo = _pagar(repos, letra, socio, abono_capital=411_000, abono_es_total=True)
+    assert _plan(repos, letra) == PLAN_CORRECTO
+    pago = recibo["pagos"][0]
+    entregado = pago["valor_capital_consolidado"] + pago["interes_consolidado"] + pago["mora_consolidada"]
+    assert entregado == 411_000
+
+
+def test_monto_total_justo_solo_paga_la_vencida(repos: dict[str, Any]) -> None:
+    letra, socio = _credito(repos, marcada=False)
+    antes = _plan(repos, letra)
+    _pagar(repos, letra, socio, abono_capital=111_000, abono_es_total=True)
+    assert _plan(repos, letra) == antes[1:]
+
+
+def test_antes_de_los_diez_dias_todo_el_abono_baja_la_deuda(repos: dict[str, Any]) -> None:
+    letra, socio = _credito(repos, marcada=False)
+    fecha_mod.set_fecha_simulada(date(2026, 3, 14))  # 9 días después de la fecha de la cuota 2
+    recibo = _pagar(repos, letra, socio, abono_capital=300_000)
+    assert recibo["pagos"][0]["valor_capital_consolidado"] == 300_000
+    # La cuota 2 sigue pendiente, en su misma fecha, con el interés de lo que queda.
+    assert _plan(repos, letra)[0] == (2, 100_000, 6_000, 106_000, 500_000)
+    assert str(repos["liquidaciones"].find_pending(letra)[0]["fecha_vencimiento"])[:10] == "2026-03-05"
+
+
+def test_la_marca_de_una_cuota_no_vencida_sobrevive_al_abono(repos: dict[str, Any]) -> None:
+    letra, socio = _credito(repos, marcada=True)
+    fecha_mod.set_fecha_simulada(date(2026, 3, 14))
+    _pagar(repos, letra, socio, abono_capital=300_000)
+    marcas = [int(c["mora_exenta"]) for c in repos["liquidaciones"].find_pending(letra)]
+    assert marcas == [1, 0, 0, 0, 0, 0]
+
+
+def test_no_cobra_dos_veces_una_vencida_en_el_mismo_recibo(repos: dict[str, Any]) -> None:
+    letra, socio = _credito(repos, marcada=False)
+    servicio = PagoService(repos["conn"], repos["liquidaciones"], repos["auxiliar"], repos["config"])
+    base = {"socio_data": socio, "letra_id": letra}
+    with pytest.raises(ValueError, match="dos veces"):
+        servicio.register(socio["id"], [{**base, "n_cuotas": 1}, {**base, "abono_capital": 300_000}])
 
 
 @pytest.mark.parametrize(("abono", "queda"), [(850_000, 50_000), (800_000, 100_000)])

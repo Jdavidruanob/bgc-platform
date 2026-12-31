@@ -64,7 +64,9 @@ _AYUDA_PAGO = (
     "• «Paga 2 cuotas de la letra 450»\n"
     "• «1 cuota de la letra 350 y 2 de la 455» (varias letras a la vez)\n"
     "• «Paga 1 cuota de todos los créditos de Magaly»\n"
-    "También puede ser un abono a capital: «Abona 100 mil a la letra 320».\n"
+    "También puede ser un abono a capital: «Abona 100 mil a la letra 320». Si tiene "
+    "cuotas vencidas (10 días o más después de su fecha), te digo cuánto suman y te "
+    "pregunto si los 100 mil son solo el abono o todo lo que entrega.\n"
     "Si no dices nada de la mora, se cobra a las cuotas atrasadas. Si no quieres "
     "cobrarla, dilo: «paga 1 cuota de la 450 sin mora»."
 )
