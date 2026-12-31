@@ -162,17 +162,15 @@ Meta puede restringir una cuenta de WhatsApp Business sin verificar en cualquier
 ---
 
 ### R-13 — El plan de cuotas queda desfasado tras un abono a capital
-**Probabilidad:** M | **Impacto:** A | **Estado:** pendiente de corregir
+**Probabilidad:** B | **Impacto:** A | **Estado:** corregido el 2026-12-31 (aquí y en BGC-software v1.5.4)
 
-**Qué pasa:** si al registrar un abono a capital hay una cuota contada como vencida que queda sin pagar, `LiquidacionesRepository.recalculate_amortization` suma el capital de esa cuota (`capital_en_vencidas`) al saldo y a la base del interés de **todas** las cuotas nuevas. Cuando esa cuota se paga después, las siguientes no se recalculan: quedan con saldo e interés de más, y la última no cierra en 0. El mismo código está aquí y en la app de escritorio (BGC-software), así que hay que corregir los dos.
+**Qué pasaba:** el abono no cobra las cuotas vencidas que el operador marcó a mano (`mora_exenta`), pero `LiquidacionesRepository.recalculate_amortization` sumaba el capital de esas cuotas al saldo y a la base del interés de **todas** las cuotas nuevas. Al pagarse después la marcada, las siguientes quedaban con saldo e interés de más, y la última no cerraba en 0. En el escritorio pasaba lo mismo al eliminar un recibo con abono si quedaban cuotas vencidas.
 
-**Caso real:** letra 442, abono de octubre de 2026. Las cuotas 14 a 30 quedaron con $500.000 de más en el saldo y $5.000 de más de interés cada una. Los datos se corrigieron a mano el 2026-12-01; el código no.
+**Caso real:** letra 442, abono de octubre de 2026. Las cuotas 14 a 30 quedaron con $500.000 de más en el saldo y $5.000 de más de interés cada una. Los datos se corrigieron a mano el 2026-12-01.
 
-**Por qué afecta al borrado de recibos:** deshacer un abono exige volver a llamar ese recálculo.
+**Corrección:** cada cuota nueva supone pagadas las anteriores, como en el plan original, y el saldo de las vencidas que siguen pendientes baja con el abono. Pruebas en `packages/core/tests/test_abono_cuota_marcada.py`. El cálculo está duplicado en los dos repositorios: si se cambia, hay que cambiarlo en ambos.
 
-**Mitigación actual:** el bot no elimina recibos con abono a capital, ni pagos de cuota con un abono posterior en la misma letra. Si se eliminan desde el escritorio, hay que revisar la liquidación.
-
-**Para corregirlo:** no sumar `capital_en_vencidas` en las filas que se guardan, o recalcular las cuotas siguientes al pagar la vencida. Debe llevar una prueba que reproduzca el caso: abono con una cuota vencida sin pagar y pago de esa cuota después. Al corregirlo se puede levantar la restricción en `ReversionService`.
+**Restricción que se mantiene:** el bot no elimina recibos con abono a capital, ni pagos de cuota con un abono posterior en la misma letra. Se eliminan desde el escritorio.
 
 ---
 
@@ -192,4 +190,4 @@ Meta puede restringir una cuenta de WhatsApp Business sin verificar en cualquier
 | R-10 | Nombre mal transcrito | A | B | Fuzzy match calibrado + nombre real en confirmación |
 | R-11 | Confirmación sin leer | M | M | Formato visual + advertencia en montos grandes |
 | R-12 | Meta restringe cuenta WhatsApp | M | M | Notificaciones no bloqueantes + fallback wa.me |
-| R-13 | Cuotas desfasadas tras abono a capital | M | A | Pendiente; el bot no elimina recibos con abono |
+| R-13 | Cuotas desfasadas tras abono a capital | B | A | Corregido, con pruebas; el bot no elimina recibos con abono |

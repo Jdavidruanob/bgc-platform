@@ -1,0 +1,88 @@
+"""Abono a capital con una cuota vencida que sigue sin pagar porque el operador
+la marcó a mano (`mora_exenta`). Caso real: letra 442, octubre de 2026."""
+
+from collections.abc import Iterator
+from datetime import date
+from typing import Any
+
+import pytest
+from coop_core.services.amortization import build_amortization_schedule
+from coop_core.services.pago_service import PagoService
+from coop_core.utils import fecha as fecha_mod
+
+
+@pytest.fixture(autouse=True)
+def _hoy() -> Iterator[None]:
+    fecha_mod.set_fecha_simulada(date(2026, 2, 20))
+    yield
+    fecha_mod.reset_fecha_normal()
+
+
+def _credito(repos: dict[str, Any], marcada: bool) -> tuple[int, dict[str, Any]]:
+    """1.000.000 al 1 % a 10 cuotas: la 1 pagada, la 2 vencida, el resto futuras."""
+    sid = repos["socios"].save("Ana", "Perez", None, None, 0)
+    letra = repos["creditos"].create([sid], 1_000_000, 0.01, 10, "2026-01-05")
+    repos["liquidaciones"].save_all(build_amortization_schedule(letra, 1_000_000, 0.01, 10, date(2026, 1, 5)))
+    cursor = repos["conn"].cursor()
+    cursor.execute(
+        "UPDATE liquidaciones SET fecha_pago = '2026-02-05' WHERE credito_letra = ? AND nro_cuota = 1",
+        (letra,),
+    )
+    cursor.execute(
+        "UPDATE liquidaciones SET mora_exenta = ? WHERE credito_letra = ? AND nro_cuota = 2",
+        (int(marcada), letra),
+    )
+    repos["conn"].commit()
+    return letra, {"id": sid, "nombres": "Ana", "apellidos": "Perez"}
+
+
+def _pagar(repos: dict[str, Any], letra: int, socio: dict[str, Any], **pago: int) -> dict[str, Any]:
+    servicio = PagoService(repos["conn"], repos["liquidaciones"], repos["auxiliar"], repos["config"])
+    return servicio.register(socio["id"], [{"socio_data": socio, "letra_id": letra, **pago}])
+
+
+def _plan(repos: dict[str, Any], letra: int) -> list[tuple[int, ...]]:
+    campos = ("nro_cuota", "valor_cuota", "interes_mes", "cuota_mensual", "saldo_capital")
+    return [tuple(int(c[k]) for k in campos) for c in repos["liquidaciones"].find_pending(letra)]
+
+
+PLAN_CORRECTO = [
+    (3, 100_000, 5_000, 105_000, 400_000),
+    (4, 100_000, 4_000, 104_000, 300_000),
+    (5, 100_000, 3_000, 103_000, 200_000),
+    (6, 100_000, 2_000, 102_000, 100_000),
+    (7, 100_000, 1_000, 101_000, 0),
+]
+
+
+def test_pagar_despues_la_cuota_marcada_deja_el_mismo_plan(repos: dict[str, Any]) -> None:
+    letra, socio = _credito(repos, marcada=True)
+    _pagar(repos, letra, socio, abono_capital=300_000)
+    # La marcada sigue pendiente con su interés, y la deuda ya descuenta el abono.
+    assert _plan(repos, letra) == [(2, 100_000, 9_000, 109_000, 500_000), *PLAN_CORRECTO]
+    assert repos["liquidaciones"].get_current_debt(letra) == 600_000
+
+    recibo = _pagar(repos, letra, socio, n_cuotas=1)
+    assert recibo["pagos"][0]["saldo_capital_despues_pago"] == 500_000
+    assert _plan(repos, letra) == PLAN_CORRECTO
+
+
+def test_sin_marca_el_abono_cobra_primero_la_vencida(repos: dict[str, Any]) -> None:
+    letra, socio = _credito(repos, marcada=False)
+    _pagar(repos, letra, socio, abono_capital=400_000)
+    assert _plan(repos, letra) == PLAN_CORRECTO
+
+
+@pytest.mark.parametrize(("abono", "queda"), [(850_000, 50_000), (800_000, 100_000)])
+def test_un_abono_que_deja_solo_la_marcada_no_cobra_de_mas(
+    repos: dict[str, Any], abono: int, queda: int
+) -> None:
+    letra, socio = _credito(repos, marcada=True)
+    _pagar(repos, letra, socio, abono_capital=abono)
+    assert _plan(repos, letra) == [(2, queda, 9_000, queda + 9_000, 0)]
+
+
+def test_un_abono_por_toda_la_deuda_salda_el_credito(repos: dict[str, Any]) -> None:
+    letra, socio = _credito(repos, marcada=True)
+    _pagar(repos, letra, socio, abono_capital=900_000)
+    assert _plan(repos, letra) == []

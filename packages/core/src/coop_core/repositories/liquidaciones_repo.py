@@ -206,6 +206,7 @@ class LiquidacionesRepository:
             LEFT JOIN liquidaciones prev
               ON prev.credito_letra = l.credito_letra AND prev.nro_cuota = l.nro_cuota - 1
             WHERE l.credito_letra = %s AND l.fecha_pago IS NULL
+            ORDER BY l.nro_cuota
             """,
             (letra_id,),
         )
@@ -214,6 +215,21 @@ class LiquidacionesRepository:
         futuras_ids = [int(r[0]) for r in pendientes_ref if str(r[2])[:10] > limite]
         capital_en_vencidas = sum(int(v[1]) for v in vencidas)
         capital_para_futuro = max(saldo_real_nuevo - capital_en_vencidas, 0)
+
+        # Las vencidas que siguen sin pagar (p. ej. marcadas a mano, que el abono
+        # no cobra) conservan su capital e interés, pero su saldo baja con el abono.
+        restante = saldo_real_nuevo
+        for v in vencidas:
+            capital = min(int(v[1]), restante)
+            restante -= capital
+            if capital == 0:
+                cursor.execute("DELETE FROM liquidaciones WHERE id = %s", (int(v[0]),))
+            else:
+                cursor.execute(
+                    "UPDATE liquidaciones SET valor_cuota = %s, cuota_mensual = interes_mes + %s, "
+                    "saldo_capital = %s WHERE id = %s",
+                    (capital, capital, restante, int(v[0])),
+                )
 
         if futuras_ids:
             marcas = ", ".join(["%s"] * len(futuras_ids))
@@ -242,9 +258,11 @@ class LiquidacionesRepository:
         while saldo_iter > 0:
             fecha_start = fecha_start + relativedelta(months=+1)
             cap_pago = min(saldo_iter, amortizacion_fija)
-            int_mes = int((saldo_iter + capital_en_vencidas) * tasa_interes)
+            # Como en el plan original: cada cuota supone pagadas las anteriores.
+            # Sumar aquí las vencidas dejaba saldo e interés de más al pagarlas.
+            int_mes = int(saldo_iter * tasa_interes)
             cuota_total = cap_pago + int_mes
-            saldo_final_row = (saldo_iter - cap_pago) + capital_en_vencidas
+            saldo_final_row = saldo_iter - cap_pago
             nuevas_cuotas.append(
                 (
                     letra_id,

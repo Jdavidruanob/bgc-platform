@@ -4,8 +4,8 @@ Sigue las reglas de `services/reversion_service.py` de la app de escritorio
 (BGC-software), con dos restricciones más porque aquí se borra por chat:
 
 - No elimina recibos con abonos a capital: deshacerlos obliga a recalcular el
-  plan de cuotas y ese recálculo tiene un error conocido (docs/09-riesgos.md,
-  R-13). Se hacen desde el escritorio, donde se puede revisar la liquidación.
+  plan de cuotas (docs/09-riesgos.md, R-13). Se hacen desde el escritorio,
+  donde se puede revisar la liquidación.
 - Tampoco elimina el pago de una cuota si después hubo un abono a capital en la
   misma letra: el plan vigente se calculó contando esa cuota como pagada.
 """
